@@ -1,0 +1,73 @@
+mod actions;
+mod app;
+mod model;
+mod storage;
+mod theme;
+mod views;
+
+use std::path::PathBuf;
+
+use model::ThemeChoice;
+
+fn main() -> eframe::Result {
+    let mut launch = app::Launch::default();
+
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--demo" => launch.demo = true,
+            "--snapshot" => launch.snapshot = args.next().map(PathBuf::from),
+            "--view" => launch.view = args.next(),
+            "--size" => {
+                launch.size = args.next().and_then(|value| {
+                    let (w, h) = value.split_once('x')?;
+                    Some([w.trim().parse().ok()?, h.trim().parse().ok()?])
+                });
+            }
+            "--theme" => {
+                launch.theme = match args.next().as_deref() {
+                    Some("dark") => Some(ThemeChoice::Dark),
+                    Some("light") => Some(ThemeChoice::Light),
+                    _ => Some(ThemeChoice::System),
+                }
+            }
+            "--help" | "-h" => {
+                println!(
+                    "LabTools — local lab notebook and bench tools\n\n\
+                     Usage: labtools [--demo] [--theme dark|light] [--view NAME]\n\n\
+                     Development flags:\n  \
+                     --demo              open the example lab without touching your data\n  \
+                     --snapshot PATH     render one frame to PATH and exit\n  \
+                     --view NAME         overview, notebook, protocols, culture, inventory, stocks, timers, calculators, settings\n  \
+                     --theme NAME        light, dark or system\n  \
+                     --size WxH          window size, e.g. 1000x700\n"
+                );
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+
+    let snapshot = launch.snapshot.is_some();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("LabTools")
+            // Matches StartupWMClass in packaging/labtools.desktop, so the shell
+            // groups the window with the launcher.
+            .with_app_id("labtools")
+            .with_decorations(false)
+            .with_inner_size(launch.size.unwrap_or(if snapshot {
+                [1400.0, 900.0]
+            } else {
+                [1280.0, 840.0]
+            }))
+            .with_min_inner_size([960.0, 620.0]),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "LabTools",
+        options,
+        Box::new(move |cc| Ok(Box::new(app::LabTools::new(cc, launch)))),
+    )
+}

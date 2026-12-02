@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=LabTools
+GenericName=Lab notebook
+Comment=Local lab notebook and bench tools
+Exec=labtools
+Icon=labtools
+Terminal=false
+Categories=Science;
+Keywords=lab;notebook;protocol;culture;calculator;
+StartupWMClass=labtools
