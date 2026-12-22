@@ -8,3 +8,10 @@ pkg_version="${version/-/\~}"
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
 dist="$root/dist"
 mkdir -p "$dist"
+
+# GPL text and the bundled Inter font's licence, into directory $1.
+install_licenses() {
+    install -d "$1"
+    install -m644 "$root/LICENSE" "$1/LICENSE"
+    install -m644 "$root/assets/fonts/LICENSE.txt" "$1/LICENSE-Inter.txt"
+}

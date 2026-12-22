@@ -30,7 +30,10 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         );
         theme::caption(
             ui,
-            "Follow system switches with the desktop. The interface zooms with Ctrl + and −.",
+            &format!(
+                "Follow system switches with the desktop. The interface zooms with {} + and −.",
+                crate::app::MOD
+            ),
         );
 
         theme::section(ui, "Data");

@@ -520,8 +520,13 @@ fn input_group(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
 
 /// A short numeric input.
 fn short(ui: &mut Ui, drag: egui::DragValue<'_>) -> egui::Response {
-    let height = ui.spacing().interact_size.y;
-    ui.add_sized(vec2(theme::NUMBER_WIDTH, height), drag)
+    // A minimum width, not a fixed one: `add_sized` centres an overflowing value,
+    // which pushes its left edge out of line.
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.x = theme::NUMBER_WIDTH;
+        ui.add(drag)
+    })
+    .inner
 }
 
 fn number(ui: &mut Ui, label: &str, value: &mut f64, speed: f64, suffix: &str) -> bool {
@@ -1176,13 +1181,27 @@ fn centrifuge(ui: &mut Ui, state: &mut Centrifuge) {
             } else {
                 "RCF = 11.18 × radius (cm) × (rpm in thousands)²."
             };
+            let (title, value, unit, other) = match state.mode {
+                CentrifugeMode::RpmToRcf => (
+                    "Relative centrifugal force",
+                    fmt(rcf, 0),
+                    "× g",
+                    ("Speed".to_owned(), format!("{} rpm", fmt(rpm, 0))),
+                ),
+                CentrifugeMode::RcfToRpm => (
+                    "Speed",
+                    fmt(rpm, 0),
+                    "rpm",
+                    ("RCF".to_owned(), format!("{} × g", fmt(rcf, 0))),
+                ),
+            };
             result_card(
                 ui,
-                "Relative centrifugal force",
-                fmt(rcf, 0),
-                "× g",
+                title,
+                value,
+                unit,
                 &[
-                    ("Speed".to_owned(), format!("{} rpm", fmt(rpm, 0))),
+                    other,
                     (
                         "Radius".to_owned(),
                         format!("{} cm", fmt(state.radius_cm, 1)),
@@ -1260,7 +1279,7 @@ fn serial(ui: &mut Ui, state: &mut Serial) {
                                     .color(p.muted),
                             );
                             ui.label(
-                                RichText::new(format!("{} µL", fmt(transfer * 1000.0, 0)))
+                                RichText::new(volume(transfer))
                                     .size(T_LABEL)
                                     .monospace()
                                     .color(p.muted),
@@ -1374,7 +1393,7 @@ fn ligation(ui: &mut Ui, state: &mut Ligation) {
                     ui.end_row();
                     for ratio in [1.0, 3.0, 5.0] {
                         let ng = nan(state.insert_ng(ratio));
-                        ui.monospace(format!("1:{ratio}"));
+                        ui.monospace(format!("{ratio}:1"));
                         ui.monospace(format!("{} ng", fmt(ng, 1)));
                         ui.monospace(ul(ng / state.insert_stock));
                         ui.end_row();
@@ -1536,6 +1555,57 @@ mod tests {
         let h = draw(state, seeding);
         assert_eq!(count(&h, "must be above zero"), 1);
         assert_eq!(count(&h, "0.00 mL"), 0);
+    }
+
+    #[test]
+    fn rcf_to_rpm_reads_out_the_speed() {
+        let state = Centrifuge {
+            mode: CentrifugeMode::RcfToRpm,
+            radius_cm: 10.0,
+            rcf: 1118.0,
+            ..Centrifuge::default()
+        };
+        let h = draw(state, centrifuge);
+        assert_eq!(count(&h, "3162"), 1);
+        assert_eq!(count(&h, "1118 × g"), 1);
+        assert_eq!(count(&h, "3162 rpm"), 0);
+    }
+
+    #[test]
+    fn the_serial_table_matches_its_sentence() {
+        let state = Serial {
+            volume_ml: 0.003,
+            factor: 10.0,
+            steps: 3,
+            ..Serial::default()
+        };
+        assert_eq!(count(&draw(state, serial), "0.30 µL"), 4);
+    }
+
+    #[test]
+    fn ligation_ratios_read_insert_to_vector() {
+        let h = draw(Ligation::default(), ligation);
+        for label in ["1:1", "3:1", "5:1"] {
+            assert_eq!(h.query_all_by_label(label).count(), 1, "{label}");
+        }
+    }
+
+    #[test]
+    fn long_seeding_inputs_stay_aligned() {
+        let state = Seeding {
+            cells_per_ml: 1_000_000_000_000.0,
+            ..Seeding::default()
+        };
+        let h = draw(state, seeding);
+        let lefts: Vec<f32> = h
+            .get_all_by_role(egui::accesskit::Role::SpinButton)
+            .map(|node| node.rect().left())
+            .collect();
+        assert_eq!(lefts.len(), 4);
+        assert!(
+            lefts.iter().all(|x| (x - lefts[0]).abs() < 0.5),
+            "{lefts:?}"
+        );
     }
 
     #[test]

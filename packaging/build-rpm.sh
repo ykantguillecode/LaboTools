@@ -14,6 +14,7 @@ install -Dsm755 "$target_dir/release/labtools" "$stage/usr/bin/labtools"
 install -Dm644 "$root/packaging/labtools.desktop" "$stage/usr/share/applications/labtools.desktop"
 install -Dm644 "$root/packaging/labtools.svg" \
     "$stage/usr/share/icons/hicolor/scalable/apps/labtools.svg"
+install_licenses "$stage/usr/share/licenses/labtools"
 
 # Libraries loaded with dlopen (winit, wgpu, fontique) are listed by soname,
 # which resolves on Fedora and openSUSE alike. Linked ones are detected by rpm.
@@ -45,6 +46,8 @@ cp -a "$stage/." %{buildroot}/
 /usr/bin/labtools
 /usr/share/applications/labtools.desktop
 /usr/share/icons/hicolor/scalable/apps/labtools.svg
+%license /usr/share/licenses/labtools/LICENSE
+%license /usr/share/licenses/labtools/LICENSE-Inter.txt
 SPEC
 
 rpmbuild -bb --define "_topdir $top" "$top/labtools.spec"

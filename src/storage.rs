@@ -25,6 +25,26 @@ pub fn data_path() -> PathBuf {
     base.join("labtools").join("lab.json")
 }
 
+/// Held for the whole session: two windows saving one file would silently erase
+/// each other's work. `Err` means another one has it.
+pub fn lock(data: &Path) -> Result<Option<fs::File>, String> {
+    if let Some(parent) = data.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let path = data.with_extension("json.lock");
+    let Ok(file) = fs::File::options().append(true).create(true).open(path) else {
+        // Saving fails too in this case, and says why.
+        return Ok(None);
+    };
+    match file.try_lock() {
+        Err(fs::TryLockError::WouldBlock) => {
+            Err("Another LabTools window has this lab open.".to_owned())
+        }
+        // shortcut: a filesystem without locks runs unprotected.
+        _ => Ok(Some(file)),
+    }
+}
+
 pub fn load(path: &Path) -> Result<Lab, String> {
     match fs::read_to_string(path) {
         Ok(text) => parse(&text).map_err(|err| {
@@ -38,12 +58,13 @@ pub fn load(path: &Path) -> Result<Lab, String> {
     }
 }
 
+// Read the version on its own: a newer file may not parse as a `Lab` at all.
+#[derive(serde::Deserialize)]
+struct Version {
+    schema: Option<u32>,
+}
+
 fn parse(text: &str) -> Result<Lab, String> {
-    // Read the version on its own: a newer file may not parse as a `Lab` at all.
-    #[derive(serde::Deserialize)]
-    struct Version {
-        schema: Option<u32>,
-    }
     let version: Version = serde_json::from_str(text).map_err(|err| err.to_string())?;
     if let Some(schema) = version.schema.filter(|schema| *schema > SCHEMA) {
         return Err(format!(
@@ -65,6 +86,8 @@ pub fn save(lab: &Lab, path: &Path) -> Result<(), String> {
     let text = serde_json::to_string_pretty(lab)
         .map_err(|err| format!("Could not encode the lab file: {err}"))?;
 
+    keep_old_schema(path)?;
+
     let tmp = path.with_extension("json.tmp");
     fs::File::create(&tmp)
         .and_then(|file| write_synced(file, &text))
@@ -83,14 +106,31 @@ pub fn backups_dir(data: &Path) -> PathBuf {
         .join("backups")
 }
 
+/// Copies a file from an older schema into the backups before it is rewritten.
+fn keep_old_schema(path: &Path) -> Result<(), String> {
+    let Ok(old) = fs::read_to_string(path) else {
+        return Ok(());
+    };
+    match serde_json::from_str::<Version>(&old) {
+        Ok(version) if version.schema.is_none_or(|schema| schema < SCHEMA) => {
+            write_backup(&old, path).map(drop)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Writes a timestamped copy of `lab` next to the data file, never over an
 /// existing one.
 pub fn backup(lab: &Lab, data: &Path) -> Result<PathBuf, String> {
+    let text = serde_json::to_string_pretty(lab)
+        .map_err(|err| format!("Could not encode the backup: {err}"))?;
+    write_backup(&text, data)
+}
+
+fn write_backup(text: &str, data: &Path) -> Result<PathBuf, String> {
     let dir = backups_dir(data);
     let fail = |err: io::Error| format!("Could not write a backup in {}: {err}", dir.display());
     fs::create_dir_all(&dir).map_err(fail)?;
-    let text = serde_json::to_string_pretty(lab)
-        .map_err(|err| format!("Could not encode the backup: {err}"))?;
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     let mut n = 1;
     loop {
@@ -101,7 +141,7 @@ pub fn backup(lab: &Lab, data: &Path) -> Result<PathBuf, String> {
         };
         let path = dir.join(format!("labtools-{stamp}{suffix}.json"));
         match fs::File::create_new(&path) {
-            Ok(file) => return write_synced(file, &text).map(|()| path).map_err(fail),
+            Ok(file) => return write_synced(file, text).map(|()| path).map_err(fail),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => n += 1,
             Err(err) => return Err(fail(err)),
         }
@@ -143,6 +183,22 @@ mod tests {
         assert!(lab.plates.is_empty() && lab.freezes.is_empty());
         let saved = serde_json::to_value(&lab).unwrap();
         assert_eq!(saved["schema"], 2);
+    }
+
+    #[test]
+    fn an_old_schema_file_is_copied_before_the_first_save() {
+        let dir = std::env::temp_dir().join("labtools-storage-migrate");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("lab.json");
+        let original = r#"{"schema": 1, "name": "old"}"#;
+        fs::write(&path, original).unwrap();
+        let lab = load(&path).unwrap();
+        save(&lab, &path).unwrap();
+        save(&lab, &path).unwrap();
+        let kept = backups(&path);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(fs::read_to_string(&kept[0]).unwrap(), original);
     }
 
     #[test]

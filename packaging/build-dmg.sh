@@ -50,6 +50,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
+install_licenses "$app/Contents/Resources"
 
 # Ad-hoc signature: required to run on Apple Silicon. Not notarized.
 codesign --force --sign - "$app"

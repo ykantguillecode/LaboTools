@@ -473,7 +473,6 @@ fn batch(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
         if batch.thaws.is_empty() {
             theme::caption(ui, "No vial has been thawed from this batch.");
         }
-        let mut remove = None;
         for (i, thaw) in batch.thaws.iter().enumerate() {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = SP_LG;
@@ -490,15 +489,10 @@ fn batch(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
                     theme::caption(ui, &thaw.note);
                 }
                 if ui.button("Remove thaw").clicked() {
-                    remove = Some(i);
+                    st.confirm_thaw = Some((batch.id, i));
                 }
             });
         }
-        if let Some(i) = remove {
-            batch.thaws.remove(i);
-            *dirty = true;
-        }
-
         theme::section(ui, "Notes");
         *dirty |= theme::multiline(ui, "Freezing medium, observations", &mut batch.notes, 4);
     });
@@ -527,6 +521,25 @@ fn dialogs(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
         }
         if !open {
             st.confirm_culture = None;
+        }
+    }
+    if let Some((batch_id, index)) = st.confirm_thaw {
+        let mut open = true;
+        if theme::confirm(
+            ui.ctx(),
+            "remove-thaw",
+            &mut open,
+            "Remove this thaw?",
+            "Its date, viability and note are deleted and the vials count as frozen again.",
+            "Remove",
+        ) && let Some(batch) = lab.freezes.iter_mut().find(|b| b.id == batch_id)
+            && index < batch.thaws.len()
+        {
+            batch.thaws.remove(index);
+            *dirty = true;
+        }
+        if !open {
+            st.confirm_thaw = None;
         }
     }
     if let Some(batch_id) = st.confirm_freeze {
@@ -567,7 +580,9 @@ fn thaw_modal(
         ui.label(RichText::new("Thaw vials").font(theme::display(T_SECTION)));
         theme::caption(ui, &format!("{}: {}", line_name(batch), left_of(batch)));
         ui.add_space(SP_SM);
-        theme::date_required(ui, "thaw-date", "Date", &mut draft.date);
+        let salt = ("thaw-date", batch.id, batch.thaws.len());
+        theme::date_required(ui, salt, "Date", &mut draft.date);
+        let dated = theme::date_is_valid(ui, salt);
         theme::field(ui, "Vials", |ui| {
             ui.add(
                 egui::DragValue::new(&mut draft.vials)
@@ -584,7 +599,8 @@ fn thaw_modal(
         theme::text(ui, "Note", &mut draft.note);
         ui.add_space(SP_XS);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            confirmed = theme::primary_button(ui, "Record thaw").clicked();
+            let record = theme::primary(ui, "Record thaw");
+            confirmed = ui.add_enabled(dated, record).clicked();
             cancelled = ui.button("Cancel").clicked();
         });
     });

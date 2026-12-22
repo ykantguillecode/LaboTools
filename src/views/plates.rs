@@ -30,6 +30,8 @@ pub struct PlateUi {
     draft: Draft,
     /// The selection `draft` was filled from; `None` forces a refill.
     drafted: Option<BTreeSet<Pos>>,
+    /// Unapplied input was carried over from an earlier selection.
+    carried: bool,
     pub confirm_clear: bool,
 }
 
@@ -57,6 +59,19 @@ impl Field {
             text: if mixed { String::new() } else { first },
             mixed,
             edited: false,
+        }
+    }
+
+    /// Emptying a "Mixed" field again means "leave each well as it is".
+    fn changed(&mut self) {
+        self.edited = !self.mixed || !self.text.is_empty();
+    }
+
+    /// Takes over what was typed for an earlier selection.
+    fn keep(&mut self, old: Field) {
+        if old.edited {
+            self.text = old.text;
+            self.changed();
         }
     }
 }
@@ -98,7 +113,7 @@ impl PlateUi {
                 .iter()
                 .map(|&pos| plate.well(pos).cloned().unwrap_or_default())
         };
-        self.draft = Draft {
+        let mut draft = Draft {
             sample: Field::from(wells().map(|w: Well| w.sample)),
             condition: Field::from(wells().map(|w| w.condition)),
             replicate: Field::from(
@@ -107,7 +122,33 @@ impl PlateUi {
             colour: None,
             number: false,
         };
+        // Typed but unapplied labels survive a new selection; nothing is
+        // written until Apply.
+        let old = std::mem::take(&mut self.draft);
+        draft.colour = old.colour;
+        draft.number = old.number;
+        draft.sample.keep(old.sample);
+        draft.condition.keep(old.condition);
+        draft.replicate.keep(old.replicate);
+        self.draft = draft;
+        self.carried = self.pending();
         self.drafted = Some(self.selected.clone());
+    }
+
+    fn pending(&self) -> bool {
+        let d = &self.draft;
+        d.sample.edited
+            || d.condition.edited
+            || d.replicate.edited
+            || d.colour.is_some()
+            || d.number
+    }
+
+    /// Drops the draft and refills it from the wells.
+    fn refill(&mut self) {
+        self.draft = Draft::default();
+        self.drafted = None;
+        self.carried = false;
     }
 
     /// The pending edit, or why it cannot be applied. `Ok(None)`: nothing to do.
@@ -661,7 +702,7 @@ fn request_clear(plate: &mut Plate, state: &mut PlateUi, dirty: &mut bool) {
         state.confirm_clear = true;
     } else if assigned == 1 {
         plate.clear(&state.selected);
-        state.drafted = None;
+        state.refill();
         *dirty = true;
     }
 }
@@ -720,7 +761,9 @@ fn inspector(ui: &mut Ui, plate: &mut Plate, st: &mut UiState, dirty: &mut bool)
                         .hint_text(if field.mixed { "Mixed" } else { "" }),
                 )
                 .labelled_by(caption.id);
-            field.edited |= response.changed();
+            if response.changed() {
+                field.changed();
+            }
             submit |= response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             ui.add_space(SP_XS);
         }
@@ -744,11 +787,22 @@ fn inspector(ui: &mut Ui, plate: &mut Plate, st: &mut UiState, dirty: &mut bool)
         && (submit || apply.inner.clicked())
     {
         plate.assign(&state.selected, &edit);
-        state.drafted = None;
+        state.refill();
         *dirty = true;
         if submit {
             let grid = Id::unique(("plate-grid", plate.id));
             ui.memory_mut(|m| m.request_focus(grid));
+        }
+    }
+
+    if state.carried && state.pending() {
+        ui.label(
+            RichText::new("Typed labels are not applied yet.")
+                .size(T_LABEL)
+                .color(p.warn),
+        );
+        if ui.button("Discard").clicked() {
+            state.refill();
         }
     }
 
@@ -879,9 +933,25 @@ fn confirmations(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool)
             .find(|p| Some(p.id) == st.selected_plate)
         {
             plate.clear(&st.plate.selected);
-            st.plate.drafted = None;
+            st.plate.refill();
             *dirty = true;
         }
         st.plate.confirm_clear = open;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_then_erasing_a_mixed_field_changes_nothing() {
+        let mut field = Field::from(["a".to_owned(), "b".to_owned()].into_iter());
+        field.text = "x".to_owned();
+        field.changed();
+        assert!(field.edited);
+        field.text.clear();
+        field.changed();
+        assert!(!field.edited);
     }
 }

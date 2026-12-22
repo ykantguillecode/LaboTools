@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 pub type Id = u64;
 
 /// Highest lab file schema this build can read and write.
-/// 2 added plates and freeze batches: builds that only know 1 would drop them on
-/// their next save, so they have to refuse the file.
+/// 2 added plates and freeze batches. Newer files are refused; the released
+/// 0.1.0-alpha has no such check and drops both on its next save.
 pub const SCHEMA: u32 = 2;
 
 pub fn today() -> NaiveDate {

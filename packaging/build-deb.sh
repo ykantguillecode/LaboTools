@@ -20,6 +20,7 @@ install -Dsm755 "$target_dir/release/labtools" "$stage/usr/bin/labtools"
 install -Dm644 "$root/packaging/labtools.desktop" "$stage/usr/share/applications/labtools.desktop"
 install -Dm644 "$root/packaging/labtools.svg" \
     "$stage/usr/share/icons/hicolor/scalable/apps/labtools.svg"
+install_licenses "$stage/usr/share/doc/labtools"
 
 # The package needs the glibc it was linked against, so read it from the binary.
 glibc="$(objdump -T "$target_dir/release/labtools" | grep -o 'GLIBC_[0-9.]*' | cut -d_ -f2 | sort -V | tail -1)"

@@ -609,6 +609,13 @@ pub fn date_required(
     changed
 }
 
+/// Whether the field drawn by [`date_input`] with this salt holds a date.
+pub fn date_is_valid(ui: &Ui, salt: impl std::hash::Hash + std::fmt::Debug) -> bool {
+    let id = ui.make_persistent_id(("date-input", salt));
+    ui.data_mut(|d| d.get_temp::<String>(id))
+        .is_some_and(|buf| NaiveDate::parse_from_str(buf.trim(), "%Y-%m-%d").is_ok())
+}
+
 /// An optional percentage: empty means not measured, which is not zero.
 pub fn percent_input(
     ui: &mut Ui,

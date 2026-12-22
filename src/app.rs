@@ -105,6 +105,7 @@ pub struct UiState {
     pub selected_culture: Option<u64>,
     pub culture_tab: CultureTab,
     pub selected_freeze: Option<u64>,
+    pub confirm_thaw: Option<(u64, usize)>,
     pub confirm_freeze: Option<u64>,
     pub thaw: Option<ThawDraft>,
     /// The protocol whose steps are shown as inputs rather than as text.
@@ -153,6 +154,7 @@ impl Default for UiState {
             selected_culture: None,
             culture_tab: CultureTab::default(),
             selected_freeze: None,
+            confirm_thaw: None,
             confirm_freeze: None,
             thaw: None,
             editing_steps: None,
@@ -211,6 +213,7 @@ impl UiState {
             || self.passage.is_some()
             || self.thaw.is_some()
             || self.confirm_freeze.is_some()
+            || self.confirm_thaw.is_some()
             || self.show_shortcuts
             || self.show_about
             || self.reset_confirm
@@ -248,6 +251,19 @@ pub struct Launch {
 }
 
 pub const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+
+/// The name of egui's `COMMAND` modifier on this platform.
+macro_rules! cmd {
+    () => {
+        if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        }
+    };
+}
+
+pub const MOD: &str = cmd!();
 
 pub const MIN_WIDTH: f32 = 900.0;
 pub const MIN_HEIGHT: f32 = 620.0;
@@ -373,6 +389,8 @@ pub struct LabTools {
     applied_theme: ThemeChoice,
     last_title: String,
     read_only: bool,
+    /// Lock on the data file, released when the app is dropped.
+    _lock: Option<std::fs::File>,
     /// Why the data file could not be loaded. While set, nothing is written to it.
     load_error: Option<String>,
     /// Closing was stopped because the last changes could not be saved.
@@ -401,6 +419,12 @@ impl LabTools {
     /// Loads the lab at `path`, or the example lab when `demo` is set. A file
     /// that cannot be loaded leaves the app unable to write to it.
     fn open(path: PathBuf, demo: bool) -> Self {
+        // Taken before loading, so the file read is the file we own.
+        let (lock, locked) = match (!demo).then(|| storage::lock(&path)) {
+            Some(Ok(lock)) => (lock, None),
+            Some(Err(err)) => (None, Some(err)),
+            None => (None, None),
+        };
         let (lab, load_error) = if demo {
             (Lab::demo(), None)
         } else {
@@ -409,6 +433,7 @@ impl LabTools {
                 Err(err) => (Lab::default(), Some(err)),
             }
         };
+        let load_error = load_error.or(locked);
         let applied_theme = lab.settings.theme;
         Self {
             lab,
@@ -423,6 +448,7 @@ impl LabTools {
             applied_theme,
             last_title: String::new(),
             read_only: demo || load_error.is_some(),
+            _lock: lock,
             load_error,
             close_blocked: false,
             quit_unsaved: false,
@@ -434,7 +460,7 @@ impl LabTools {
 
     fn not_written(&self) -> &'static str {
         if self.load_error.is_some() {
-            "Not saved: the data file could not be loaded"
+            "Not saved: saving is off, see the message at the top"
         } else {
             "Example lab is not written to disk"
         }
@@ -569,6 +595,10 @@ impl LabTools {
     }
 
     fn export_backup(&mut self) {
+        if self.read_only {
+            self.state.notify(self.not_written());
+            return;
+        }
         match storage::backup(&self.lab, &self.path) {
             Ok(path) => {
                 let shown = storage::short_path(&path);
@@ -900,7 +930,7 @@ impl LabTools {
     fn menus(&mut self, ui: &mut egui::Ui) {
         ui.menu_button("File", |ui| {
             ui.set_min_width(210.0);
-            if Self::menu_item(ui, "New notebook entry", Some("Ctrl+N")) {
+            if Self::menu_item(ui, "New notebook entry", Some(&format!("{MOD}+N"))) {
                 actions::new_note(&mut self.lab, &mut self.state);
                 self.save.dirty = true;
                 ui.close();
@@ -926,7 +956,7 @@ impl LabTools {
                 ui.close();
             }
             ui.separator();
-            if Self::menu_item(ui, "Save now", Some("Ctrl+S")) {
+            if Self::menu_item(ui, "Save now", Some(&format!("{MOD}+S"))) {
                 self.save_now();
                 ui.close();
             }
@@ -942,7 +972,7 @@ impl LabTools {
 
         ui.menu_button("Edit", |ui| {
             ui.set_min_width(200.0);
-            if Self::menu_item(ui, "Preferences", Some("Ctrl+,")) {
+            if Self::menu_item(ui, "Preferences", Some(&format!("{MOD}+,"))) {
                 self.state.view = View::Settings;
                 ui.close();
             }
@@ -973,7 +1003,7 @@ impl LabTools {
                 }
             }
             ui.separator();
-            if Self::menu_item(ui, "Toggle sidebar", Some("Ctrl+B")) {
+            if Self::menu_item(ui, "Toggle sidebar", Some(&format!("{MOD}+B"))) {
                 self.state.sidebar = !self.state.sidebar;
                 ui.close();
             }
@@ -1136,7 +1166,7 @@ impl LabTools {
                 ui.label(RichText::new(err).size(theme::T_LABEL).color(p.bad));
                 ui.label(
                     RichText::new(
-                        "Saving is off: nothing you do here will be kept. Move or repair the file, then restart LabTools.",
+                        "Saving is off: nothing you do here will be kept. Fix the problem above, then restart LabTools.",
                     )
                     .size(theme::T_LABEL)
                     .color(p.bad),
@@ -1404,9 +1434,9 @@ impl eframe::App for LabTools {
 /// The keys that open `View::ALL[index]`.
 fn shortcut_for(index: usize) -> String {
     if index < 9 {
-        format!("Ctrl+{}", index + 1)
+        format!("{MOD}+{}", index + 1)
     } else {
-        "Ctrl+,".to_owned()
+        format!("{MOD}+,")
     }
 }
 
@@ -1424,16 +1454,19 @@ fn shortcuts_modal(ctx: &egui::Context, open: &mut bool) {
             .num_columns(2)
             .spacing(vec2(28.0, 7.0))
             .show(ui, |ui| {
-                let rows = [
-                    ("New notebook entry", "Ctrl+N"),
-                    ("Save now", "Ctrl+S"),
-                    ("Preferences", "Ctrl+,"),
-                    ("Toggle sidebar", "Ctrl+B"),
-                    ("Jump to a section", "Ctrl+1…9"),
+                let rows: [(&str, &str); 10] = [
+                    ("New notebook entry", &format!("{MOD}+N")),
+                    ("Save now", &format!("{MOD}+S")),
+                    ("Preferences", &format!("{MOD}+,")),
+                    ("Toggle sidebar", &format!("{MOD}+B")),
+                    ("Jump to a section", &format!("{MOD}+1…9")),
                     ("Plate map: move / extend", "Arrows / Shift+arrows"),
-                    ("Plate map: toggle well, select all", "Space, Ctrl+A"),
+                    (
+                        "Plate map: toggle well, select all",
+                        &format!("Space, {MOD}+A"),
+                    ),
                     ("Plate map: label, clear, deselect", "Enter, Delete, Esc"),
-                    ("Zoom the interface", "Ctrl + / − / 0"),
+                    ("Zoom the interface", &format!("{MOD} + / − / 0")),
                     ("Close a dialog", "Esc"),
                 ];
                 for (label, keys) in rows {
@@ -1507,6 +1540,30 @@ mod session {
         dir.join("lab.json")
     }
 
+    #[test]
+    fn a_second_window_cannot_write_over_the_first() {
+        let path = scratch("two-windows");
+        let mut first = app_at(&path);
+        let mut second = app_at(&path);
+        assert!(!first.read_only && second.read_only);
+        actions::new_note(&mut first.lab, &mut first.state);
+        first.persist();
+        second.persist();
+        assert_eq!(storage::load(&path).unwrap().notebook.len(), 1);
+        drop(first);
+        drop(second);
+        assert!(!app_at(&path).read_only);
+    }
+
+    #[test]
+    fn a_read_only_lab_writes_no_backup() {
+        let path = scratch("demo-export");
+        let mut app = LabTools::open(path.clone(), true);
+        app.export_backup();
+        assert!(storage::backups(&path).is_empty());
+        assert!(app.state.toast.is_some_and(|t| t.0.starts_with("Example")));
+    }
+
     fn app_at(path: &std::path::Path) -> LabTools {
         let mut app = LabTools::open(path.to_path_buf(), false);
         // Force one theme application on the first frame.
@@ -1532,9 +1589,10 @@ mod session {
 
     /// A window with no data file behind it: nothing here is saved.
     fn headless() -> H<'static> {
-        let unused = std::env::temp_dir()
-            .join("labtools-session-unused")
-            .join("lab.json");
+        // One per window: a shared path would open all but one read-only.
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let unused = scratch(&format!("unused-{n}"));
         let mut h = Harness::builder()
             .with_size(vec2(1400.0, 1000.0))
             .build_ui_state(
@@ -2223,6 +2281,25 @@ mod session {
     }
 
     #[test]
+    fn unapplied_labels_survive_a_new_selection_with_a_warning() {
+        let mut h = open_plates("plate-carry", vec2(1400.0, 1000.0));
+        click(&mut h, "Well A1, empty", 0);
+        let sample = h.get_by_role_and_label(Role::TextInput, "Sample");
+        sample.focus();
+        sample.type_text("siCtrl");
+        h.run_steps(3);
+        click(&mut h, "Well B2, empty", 0);
+        assert!(exists(&h, "Typed labels are not applied yet."));
+        assert!(h.state().lab.plates[0].wells.is_empty());
+        click(&mut h, "Apply to 1 well", 0);
+        assert_eq!(
+            h.state().lab.plates[0].well((1, 1)).unwrap().sample,
+            "siCtrl"
+        );
+        assert!(!exists(&h, "Typed labels are not applied yet."));
+    }
+
+    #[test]
     fn dragging_selects_a_rectangle() {
         let mut h = open_plates("plate-drag", vec2(1400.0, 1000.0));
         let from = h.get_by_label("Well B2, empty").rect().center();
@@ -2250,8 +2327,28 @@ mod session {
         assert_eq!(batch.culture_id, Some(h.state().lab.cultures[0].id));
 
         click(&mut h, "Thaw", 0);
+        let today = crate::model::today().format("%Y-%m-%d").to_string();
+        {
+            // The batch's own "Frozen on" is today too; the dialog's comes last.
+            let dates: Vec<_> = h
+                .get_all(By::new().predicate(is_editable).value(&today))
+                .collect();
+            let date = dates.last().unwrap();
+            date.focus();
+            date.type_text("x");
+        }
+        h.run_steps(3);
+        click(&mut h, "Record thaw", 0);
+        assert_eq!(h.state().lab.freezes[0].remaining(), 1, "invalid date");
+        click(&mut h, "Today", 1);
         click(&mut h, "Record thaw", 0);
         assert_eq!(h.state().lab.freezes[0].remaining(), 0);
+        click(&mut h, "Remove thaw", 0);
+        assert_eq!(h.state().lab.freezes[0].remaining(), 0, "asks first");
+        click(&mut h, "Remove", 0);
+        assert_eq!(h.state().lab.freezes[0].remaining(), 1);
+        click(&mut h, "Thaw", 0);
+        click(&mut h, "Record thaw", 0);
         click(&mut h, "Thaw", 0);
         assert!(
             !exists(&h, "Record thaw"),
