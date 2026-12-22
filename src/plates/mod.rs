@@ -4,35 +4,71 @@ mod colours;
 mod editor;
 pub mod model;
 
+use crate::widgets::Needle;
 use egui::{Layout, Margin, Ui};
 
-use crate::actions;
-use crate::app::{UiState, View};
 use crate::format::short_date;
-use crate::lab::Lab;
+use crate::lab::{Id, Lab};
+use crate::notebook;
 use crate::theme::{self, SP_LG, SP_MD, SP_SM, SP_XS, T_TITLE};
+use crate::ui_state::{UiState, View};
 use crate::widgets;
-pub use editor::PlateUi;
-use editor::{HEADER, count, grid, inspector, legend};
+use editor::{HEADER, PlateUi, count, grid, inspector, legend};
 use model::{Plate, PlateFormat};
 
 const INSPECTOR_WIDTH: f32 = 220.0;
-pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
-    if st
-        .selected_plate
-        .is_none_or(|id| lab.plates.iter().all(|p| p.id != id))
-    {
-        st.selected_plate = lab
-            .plates
-            .iter()
-            .max_by_key(|p| (p.date, p.id))
-            .map(|p| p.id);
+/// Never saved.
+#[derive(Default)]
+pub struct State {
+    selected: Option<Id>,
+    pub editor: PlateUi,
+    confirm_delete: Option<Id>,
+}
+
+impl State {
+    pub fn modal_open(&self) -> bool {
+        self.confirm_delete.is_some() || self.editor.confirm_clear
     }
+
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
+        self.editor = PlateUi::default();
+    }
+}
+
+pub fn open(st: &mut UiState, id: Id) {
+    st.view = View::Plates;
+    st.plates.selected = Some(id);
+}
+
+pub fn create(lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+    let id = lab.new_id();
+    lab.plates.push(Plate {
+        id,
+        ..Plate::default()
+    });
+    open(st, id);
+    st.created(id);
+    *dirty = true;
+}
+
+pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+    widgets::ensure_selected(
+        &mut st.plates.selected,
+        |id| lab.plates.iter().any(|p| p.id == id),
+        || {
+            lab.plates
+                .iter()
+                .max_by_key(|p| (p.date, p.id))
+                .map(|p| p.id)
+        },
+    );
 
     list(ui, lab, st, dirty);
 
     let Some(index) = st
-        .selected_plate
+        .plates
+        .selected
         .and_then(|id| lab.plates.iter().position(|p| p.id == id))
     else {
         egui::Frame::NONE
@@ -44,26 +80,18 @@ pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
                     "Lay out samples and conditions well by well, then copy the map as a table.",
                     "New plate",
                 ) {
-                    actions::new_plate(lab, st);
-                    *dirty = true;
+                    create(lab, st, dirty);
                 }
             });
         return;
     };
 
     let id = lab.plates[index].id;
-    if st.plate.plate != Some(id) {
-        st.plate.reset(id);
+    if st.plates.editor.plate != Some(id) {
+        st.plates.editor.reset(id);
     }
 
-    egui::Frame::NONE
-        .fill(theme::palette(ui).bg)
-        .inner_margin(Margin::symmetric(SP_LG as i8, SP_MD as i8))
-        .show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| detail(ui, lab, index, st, dirty));
-        });
+    widgets::pane(ui, |ui| detail(ui, lab, index, st, dirty));
 
     confirmations(ui, lab, st, dirty);
 }
@@ -76,18 +104,16 @@ fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
         widgets::search(ui, &mut st.search, "Search plates, samples");
         ui.add_space(SP_SM);
 
-        let needle = st.search.trim().to_lowercase();
-        let has = |text: &str| text.to_lowercase().contains(&needle);
+        let needle = Needle::new(&st.search);
         let mut plates: Vec<&Plate> = lab
             .plates
             .iter()
             .filter(|plate| {
-                needle.is_empty()
-                    || has(&plate.name)
+                needle.matches(&[&plate.name])
                     || plate
                         .wells
                         .iter()
-                        .any(|w| has(&w.sample) || has(&w.condition))
+                        .any(|w| needle.matches(&[&w.sample, &w.condition]))
             })
             .collect();
         plates.sort_by_key(|p| std::cmp::Reverse((p.date, p.id)));
@@ -107,18 +133,17 @@ fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
                         plate.display_name(),
                         &meta,
                         Some((&used, p.muted)),
-                        st.selected_plate == Some(plate.id),
+                        st.plates.selected == Some(plate.id),
                     )
                     .clicked()
                     {
-                        st.selected_plate = Some(plate.id);
+                        st.plates.selected = Some(plate.id);
                     }
                 }
             });
     });
     if new_clicked {
-        actions::new_plate(lab, st);
-        *dirty = true;
+        create(lab, st, dirty);
     }
 }
 
@@ -157,12 +182,9 @@ fn header(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty: &mu
     let mut duplicate = false;
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.menu_button("More", |ui| {
-                if ui.button("Delete plate").clicked() {
-                    st.confirm_plate = Some(id);
-                    ui.close();
-                }
-            });
+            if widgets::more_menu(ui, "Delete plate") {
+                st.plates.confirm_delete = Some(id);
+            }
             duplicate = ui.button("Duplicate").clicked();
             ui.menu_button("Copy", |ui| {
                 let plate = &lab.plates[index];
@@ -189,9 +211,8 @@ fn header(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty: &mu
             if title.changed() {
                 *dirty = true;
             }
-            if st.focus_title == Some(id) {
+            if st.take_focus(id) {
                 title.request_focus();
-                st.focus_title = None;
             }
         });
     });
@@ -199,7 +220,7 @@ fn header(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty: &mu
         let new_id = lab.new_id();
         let copy = lab.plates[index].duplicate(new_id);
         lab.plates.push(copy);
-        st.selected_plate = Some(new_id);
+        st.plates.selected = Some(new_id);
         st.search.clear();
         *dirty = true;
     }
@@ -207,14 +228,11 @@ fn header(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty: &mu
 }
 
 fn properties(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty: &mut bool) {
-    let notes: Vec<(u64, String)> = {
-        let mut notes: Vec<_> = lab.notebook.iter().collect();
-        notes.sort_by_key(|n| std::cmp::Reverse((n.date, n.created)));
-        notes
-            .iter()
-            .map(|n| (n.id, n.display_title().to_owned()))
-            .collect()
-    };
+    let notes: Vec<(u64, String)> = lab
+        .notes_newest_first()
+        .into_iter()
+        .map(|n| (n.id, n.display_title().to_owned()))
+        .collect();
     let plate = &mut lab.plates[index];
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
@@ -239,7 +257,7 @@ fn properties(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty:
                     });
                 if chosen != plate.format {
                     plate.format = chosen;
-                    st.plate.reset(plate.id);
+                    st.plates.editor.reset(plate.id);
                     *dirty = true;
                 }
             });
@@ -273,10 +291,11 @@ fn properties(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty:
                     *dirty = true;
                 }
                 if plate.note_id.is_some() && ui.link("Open entry").clicked() {
-                    st.view = View::Notebook;
-                    st.selected_note = plate.note_id;
+                    if let Some(note) = plate.note_id {
+                        notebook::open(st, note);
+                    }
                     st.search.clear();
-                    st.note_status = None;
+                    st.notebook.status = None;
                 }
             });
         });
@@ -287,7 +306,7 @@ fn properties(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty:
 fn map(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty: &mut bool) {
     let plate = &mut lab.plates[index];
     grid(ui, plate, st, dirty);
-    legend(ui, plate, &mut st.plate);
+    legend(ui, plate, &mut st.plates.editor);
     ui.add_space(SP_MD);
     if widgets::multiline(ui, "Plate notes", &mut plate.notes, 2) {
         *dirty = true;
@@ -295,7 +314,7 @@ fn map(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty: &mut b
 }
 
 fn confirmations(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
-    if let Some(id) = st.confirm_plate
+    if let Some(id) = st.plates.confirm_delete
         && let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "delete-plate",
@@ -306,13 +325,13 @@ fn confirmations(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool)
     {
         if confirmed {
             lab.plates.retain(|p| p.id != id);
-            st.selected_plate = None;
+            st.plates.selected = None;
             *dirty = true;
         }
-        st.confirm_plate = None;
+        st.plates.confirm_delete = None;
     }
-    if st.plate.confirm_clear {
-        let wells = st.plate.selected.len();
+    if st.plates.editor.confirm_clear {
+        let wells = st.plates.editor.selected.len();
         if let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "clear-wells",
@@ -327,13 +346,13 @@ fn confirmations(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool)
                 && let Some(plate) = lab
                     .plates
                     .iter_mut()
-                    .find(|p| Some(p.id) == st.selected_plate)
+                    .find(|p| Some(p.id) == st.plates.selected)
             {
-                plate.clear(&st.plate.selected);
-                st.plate.refill();
+                plate.clear(&st.plates.editor.selected);
+                st.plates.editor.refill();
                 *dirty = true;
             }
-            st.plate.confirm_clear = false;
+            st.plates.editor.confirm_clear = false;
         }
     }
 }

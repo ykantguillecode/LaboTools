@@ -2,39 +2,73 @@
 
 pub mod model;
 
-use crate::actions;
-use crate::app::{InventoryFilter, UiState};
 use crate::format::{format_quantity, today};
 use crate::inventory::model::Reagent;
-use crate::lab::Lab;
+use crate::lab::{Id, Lab};
 use crate::theme::{self, SP_SM, Tone};
+use crate::ui_state::{UiState, View};
 use crate::widgets;
+use crate::widgets::{Needle, RowAction};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InventoryFilter {
+    #[default]
+    All,
+    Low,
+    Expiring,
+}
+
+/// Never saved.
+#[derive(Default)]
+pub struct State {
+    pub selected: Option<Id>,
+    filter: InventoryFilter,
+    confirm_delete: Option<Id>,
+}
+
+impl State {
+    pub fn modal_open(&self) -> bool {
+        self.confirm_delete.is_some()
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
+    }
+}
+
+pub fn open(st: &mut UiState, id: Id) {
+    st.view = View::Inventory;
+    st.inventory.selected = Some(id);
+}
+
+pub fn create(lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+    let id = lab.new_id();
+    lab.reagents.push(Reagent {
+        id,
+        ..Reagent::default()
+    });
+    open(st, id);
+    st.created(id);
+    *dirty = true;
+}
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
-    if st
-        .selected_reagent
-        .is_some_and(|id| lab.reagents.iter().all(|r| r.id != id))
-    {
-        st.selected_reagent = None;
-    }
-    if st.selected_reagent.is_none() {
-        st.selected_reagent = lab.reagents.first().map(|r| r.id);
-    }
+    widgets::ensure_selected(
+        &mut st.inventory.selected,
+        |id| lab.reagents.iter().any(|r| r.id == id),
+        || lab.reagents.first().map(|r| r.id),
+    );
 
-    let mut wanted = st.selected_reagent;
-    let mut search = st.search.clone();
-    let mut filter = st.inventory_filter;
     let mut new_clicked = false;
-    let mut row_delete = None;
 
     widgets::list_panel(ui, "inventory-list").show(ui, |ui| {
             new_clicked = widgets::list_header(ui, "Inventory", true);
-            widgets::search(ui, &mut search, "Search reagents, lots, locations");
+            widgets::search(ui, &mut st.search, "Search reagents, lots, locations");
             ui.add_space(SP_SM);
 
             widgets::tabs(
                 ui,
-                &mut filter,
+                &mut st.inventory.filter,
                 &[
                     (InventoryFilter::All, "All"),
                     (InventoryFilter::Low, "Low stock"),
@@ -43,22 +77,16 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             );
             ui.add_space(SP_SM);
 
-            let needle = search.trim().to_lowercase();
+            let needle = Needle::new(&st.search);
             let mut reagents: Vec<&Reagent> = lab
                 .reagents
                 .iter()
-                .filter(|r| match filter {
+                .filter(|r| match st.inventory.filter {
                     InventoryFilter::All => true,
                     InventoryFilter::Low => r.is_low(),
                     InventoryFilter::Expiring => r.expires_within(30),
                 })
-                .filter(|r| {
-                    needle.is_empty()
-                        || r.name.to_lowercase().contains(&needle)
-                        || r.vendor.to_lowercase().contains(&needle)
-                        || r.lot.to_lowercase().contains(&needle)
-                        || r.location.to_lowercase().contains(&needle)
-                })
+                .filter(|r| needle.matches(&[&r.name, &r.vendor, &r.lot, &r.location]))
                 .collect();
             reagents.sort_by_key(|r| r.name.to_lowercase());
 
@@ -103,44 +131,39 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                             reagent.display_name(),
                             &meta,
                             Some((&quantity, theme::tone_fg(&p, tone))),
-                            wanted == Some(reagent.id),
+                            st.inventory.selected == Some(reagent.id),
                         );
+                        let mut action = None;
                         if response.clicked() {
-                            wanted = Some(reagent.id);
+                            action = Some(RowAction::Open);
                         }
-                        let name = reagent.display_name().to_owned();
                         response.context_menu(|ui| {
                             ui.set_min_width(180.0);
-                            if ui.button("Open reagent").clicked() {
-                                wanted = Some(reagent.id);
-                                ui.close();
-                            }
-                            if ui.button("Copy name").clicked() {
-                                ui.ctx().copy_text(name.clone());
-                                ui.close();
-                            }
-                            ui.separator();
-                            if ui.button("Remove reagent").clicked() {
-                                row_delete = Some(reagent.id);
-                                ui.close();
-                            }
+                            action = widgets::record_menu(
+                                ui,
+                                "Open reagent",
+                                "Copy name",
+                                reagent.display_name(),
+                                "Remove reagent",
+                            )
+                            .or(action);
                         });
+                        match action {
+                            Some(RowAction::Open) => st.inventory.selected = Some(reagent.id),
+                            Some(RowAction::Delete) => {
+                                st.inventory.confirm_delete = Some(reagent.id)
+                            }
+                            None => {}
+                        }
                     }
                 });
         });
 
-    st.search = search;
-    st.inventory_filter = filter;
-    st.selected_reagent = wanted;
     if new_clicked {
-        actions::new_reagent(lab, st);
-        *dirty = true;
-    }
-    if let Some(id) = row_delete {
-        st.confirm_reagent = Some(id);
+        create(lab, st, dirty);
     }
 
-    let Some(id) = st.selected_reagent else {
+    let Some(id) = st.inventory.selected else {
         widgets::detail(ui, |ui| {
             if widgets::empty_state(
                 ui,
@@ -148,15 +171,13 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                 "Choose a reagent from the list, or add a new lot.",
                 "Add a reagent",
             ) {
-                actions::new_reagent(lab, st);
-                *dirty = true;
+                create(lab, st, dirty);
             }
         });
         return;
     };
 
-    let mut delete_requested = false;
-    let focus = st.focus_title == Some(id);
+    let focus = st.take_focus(id);
 
     widgets::detail(ui, |ui| {
         let Some(reagent) = lab.reagents.iter_mut().find(|r| r.id == id) else {
@@ -164,7 +185,9 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         };
 
         *dirty |= widgets::record_header(ui, &mut reagent.name, "Reagent name", focus, |ui| {
-            delete_requested = widgets::more_menu(ui, "Delete reagent");
+            if widgets::more_menu(ui, "Delete reagent") {
+                st.inventory.confirm_delete = Some(id);
+            }
         });
         let mut facts = Vec::new();
         if reagent.is_expired() {
@@ -268,13 +291,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         *dirty |= widgets::multiline(ui, "Handling and opening date", &mut reagent.notes, 4);
     });
 
-    if st.focus_title == Some(id) {
-        st.focus_title = None;
-    }
-    if delete_requested {
-        st.confirm_reagent = Some(id);
-    }
-    if let Some(reagent_id) = st.confirm_reagent
+    if let Some(reagent_id) = st.inventory.confirm_delete
         && let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "delete-reagent",
@@ -285,9 +302,9 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     {
         if confirmed {
             lab.reagents.retain(|r| r.id != reagent_id);
-            st.selected_reagent = None;
+            st.inventory.selected = None;
             *dirty = true;
         }
-        st.confirm_reagent = None;
+        st.inventory.confirm_delete = None;
     }
 }

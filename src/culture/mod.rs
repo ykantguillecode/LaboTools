@@ -7,13 +7,20 @@ pub mod model;
 use chrono::NaiveDate;
 use egui::Ui;
 
-use crate::actions;
-use crate::app::{CultureTab, UiState};
-use crate::lab::Lab;
+use crate::lab::{Id, Lab};
 use crate::theme::SP_SM;
+use crate::ui_state::{UiState, View};
 use crate::widgets;
 use frozen::{batch, batch_rows, thaw_modal};
 use growing::{culture, culture_rows, passage_modal};
+use model::{Culture, FreezeBatch};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CultureTab {
+    #[default]
+    Growing,
+    Frozen,
+}
 
 #[derive(Clone, Debug)]
 pub struct PassageDraft {
@@ -32,22 +39,87 @@ pub struct ThawDraft {
     pub note: String,
 }
 
-pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
-    if st
-        .selected_culture
-        .is_none_or(|id| lab.cultures.iter().all(|c| c.id != id))
-    {
-        st.selected_culture = lab.cultures.first().map(|c| c.id);
-    }
-    if st
-        .selected_freeze
-        .is_none_or(|id| lab.freezes.iter().all(|b| b.id != id))
-    {
-        st.selected_freeze = lab.freezes.iter().max_by_key(|b| b.frozen).map(|b| b.id);
+#[derive(Clone, Debug)]
+pub enum Dialog {
+    Passage(PassageDraft),
+    Thaw(ThawDraft),
+    DeleteLine(Id),
+    DeleteBatch(Id),
+    /// Batch and position of the thaw in it.
+    RemoveThaw(Id, usize),
+}
+
+/// Never saved.
+#[derive(Default)]
+pub struct State {
+    tab: CultureTab,
+    selected: Option<Id>,
+    selected_batch: Option<Id>,
+    dialog: Option<Dialog>,
+}
+
+impl State {
+    pub fn modal_open(&self) -> bool {
+        self.dialog.is_some()
     }
 
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
+        self.selected_batch = None;
+    }
+}
+
+pub fn open(st: &mut UiState, id: Id) {
+    st.view = View::Culture;
+    st.culture.tab = CultureTab::Growing;
+    st.culture.selected = Some(id);
+}
+
+pub fn create(lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+    let id = lab.new_id();
+    lab.cultures.push(Culture {
+        id,
+        ..Culture::default()
+    });
+    open(st, id);
+    st.created(id);
+    *dirty = true;
+}
+
+/// A frozen batch, prefilled from `culture` when vials of it are being frozen.
+pub fn create_batch(lab: &mut Lab, st: &mut UiState, dirty: &mut bool, culture: Option<Id>) {
+    let id = lab.new_id();
+    let source = lab.cultures.iter().find(|c| Some(c.id) == culture);
+    let batch = FreezeBatch {
+        id,
+        line: source.map(|c| c.line.clone()).unwrap_or_default(),
+        culture_id: source.map(|c| c.id),
+        passage: source.map_or(0, |c| c.passage),
+        vials: 1,
+        ..FreezeBatch::default()
+    };
+    lab.freezes.push(batch);
+    st.view = View::Culture;
+    st.culture.tab = CultureTab::Frozen;
+    st.culture.selected_batch = Some(id);
+    st.created(id);
+    *dirty = true;
+}
+
+pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+    widgets::ensure_selected(
+        &mut st.culture.selected,
+        |id| lab.cultures.iter().any(|c| c.id == id),
+        || lab.cultures.first().map(|c| c.id),
+    );
+    widgets::ensure_selected(
+        &mut st.culture.selected_batch,
+        |id| lab.freezes.iter().any(|b| b.id == id),
+        || lab.freezes.iter().max_by_key(|b| b.frozen).map(|b| b.id),
+    );
+
     list(ui, lab, st, dirty);
-    match st.culture_tab {
+    match st.culture.tab {
         CultureTab::Growing => culture(ui, lab, st, dirty),
         CultureTab::Frozen => batch(ui, lab, st, dirty),
     }
@@ -60,7 +132,7 @@ fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
         new_clicked = widgets::list_header(ui, "Cell culture", false);
         widgets::tabs(
             ui,
-            &mut st.culture_tab,
+            &mut st.culture.tab,
             &[
                 (CultureTab::Growing, "In culture"),
                 (CultureTab::Frozen, "Frozen vials"),
@@ -70,7 +142,7 @@ fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
         widgets::search(
             ui,
             &mut st.search,
-            match st.culture_tab {
+            match st.culture.tab {
                 CultureTab::Growing => "Search lines, media",
                 CultureTab::Frozen => "Search lines, locations",
             },
@@ -78,75 +150,75 @@ fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
         ui.add_space(SP_SM);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |ui| match st.culture_tab {
+            .show(ui, |ui| match st.culture.tab {
                 CultureTab::Growing => new_clicked |= culture_rows(ui, lab, st),
                 CultureTab::Frozen => batch_rows(ui, lab, st),
             });
     });
     if new_clicked {
-        match st.culture_tab {
-            CultureTab::Growing => actions::new_culture(lab, st),
-            CultureTab::Frozen => actions::new_freeze(lab, st, None),
+        match st.culture.tab {
+            CultureTab::Growing => create(lab, st, dirty),
+            CultureTab::Frozen => create_batch(lab, st, dirty, None),
         }
-        *dirty = true;
     }
 }
 
 fn dialogs(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
-    if let Some(draft) = st.passage.clone() {
-        passage_modal(ui, lab, st, dirty, draft);
-    }
-    if let Some(draft) = st.thaw.clone() {
-        thaw_modal(ui, lab, st, dirty, draft);
-    }
-    if let Some(culture_id) = st.confirm_culture
-        && let Some(confirmed) = widgets::confirm(
-            ui.ctx(),
-            "delete-culture",
-            "Remove this cell line?",
-            "Its passage history and frozen vials stay, but the culture record is removed.",
-            "Remove line",
-        )
-    {
-        if confirmed {
-            lab.delete_culture(culture_id);
-            st.selected_culture = None;
-            *dirty = true;
+    let Some(dialog) = st.culture.dialog.clone() else {
+        return;
+    };
+    match dialog {
+        Dialog::Passage(draft) => passage_modal(ui, lab, st, dirty, draft),
+        Dialog::Thaw(draft) => thaw_modal(ui, lab, st, dirty, draft),
+        Dialog::DeleteLine(culture_id) => {
+            if let Some(confirmed) = widgets::confirm(
+                ui.ctx(),
+                "delete-culture",
+                "Remove this cell line?",
+                "Its passage history and frozen vials stay, but the culture record is removed.",
+                "Remove line",
+            ) {
+                if confirmed {
+                    lab.delete_culture(culture_id);
+                    st.culture.selected = None;
+                    *dirty = true;
+                }
+                st.culture.dialog = None;
+            }
         }
-        st.confirm_culture = None;
-    }
-    if let Some((batch_id, index)) = st.confirm_thaw
-        && let Some(confirmed) = widgets::confirm(
-            ui.ctx(),
-            "remove-thaw",
-            "Remove this thaw?",
-            "Its date, viability and note are deleted and the vials count as frozen again.",
-            "Remove",
-        )
-    {
-        if confirmed
-            && let Some(batch) = lab.freezes.iter_mut().find(|b| b.id == batch_id)
-            && index < batch.thaws.len()
-        {
-            batch.thaws.remove(index);
-            *dirty = true;
+        Dialog::RemoveThaw(batch_id, index) => {
+            if let Some(confirmed) = widgets::confirm(
+                ui.ctx(),
+                "remove-thaw",
+                "Remove this thaw?",
+                "Its date, viability and note are deleted and the vials count as frozen again.",
+                "Remove",
+            ) {
+                if confirmed
+                    && let Some(batch) = lab.freezes.iter_mut().find(|b| b.id == batch_id)
+                    && index < batch.thaws.len()
+                {
+                    batch.thaws.remove(index);
+                    *dirty = true;
+                }
+                st.culture.dialog = None;
+            }
         }
-        st.confirm_thaw = None;
-    }
-    if let Some(batch_id) = st.confirm_freeze
-        && let Some(confirmed) = widgets::confirm(
-            ui.ctx(),
-            "delete-freeze",
-            "Delete this batch?",
-            "Its vial count and thaw history will be removed. This cannot be undone.",
-            "Delete batch",
-        )
-    {
-        if confirmed {
-            lab.freezes.retain(|b| b.id != batch_id);
-            st.selected_freeze = None;
-            *dirty = true;
+        Dialog::DeleteBatch(batch_id) => {
+            if let Some(confirmed) = widgets::confirm(
+                ui.ctx(),
+                "delete-freeze",
+                "Delete this batch?",
+                "Its vial count and thaw history will be removed. This cannot be undone.",
+                "Delete batch",
+            ) {
+                if confirmed {
+                    lab.freezes.retain(|b| b.id != batch_id);
+                    st.culture.selected_batch = None;
+                    *dirty = true;
+                }
+                st.culture.dialog = None;
+            }
         }
-        st.confirm_freeze = None;
     }
 }

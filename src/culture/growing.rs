@@ -1,16 +1,16 @@
 //! Lines in culture: list rows, detail and the passage dialog.
 
+use crate::widgets::Needle;
 use chrono::Local;
 use egui::{RichText, Ui};
 
-use super::PassageDraft;
 use super::model::{Culture, CultureStatus};
-use crate::actions;
-use crate::app::UiState;
+use super::{Dialog, PassageDraft, create, create_batch};
 use crate::format::today;
 use crate::lab::Lab;
 use crate::notebook::model::{Note, NoteStatus};
 use crate::theme::{self, SP_SM, SP_XS, T_SECTION, Tone};
+use crate::ui_state::UiState;
 use crate::widgets;
 
 fn status_tone(status: CultureStatus) -> Tone {
@@ -25,16 +25,11 @@ fn status_tone(status: CultureStatus) -> Tone {
 
 /// The lines in culture. True when the empty state asks for a new one.
 pub(super) fn culture_rows(ui: &mut Ui, lab: &Lab, st: &mut UiState) -> bool {
-    let needle = st.search.trim().to_lowercase();
+    let needle = Needle::new(&st.search);
     let mut cultures: Vec<&Culture> = lab
         .cultures
         .iter()
-        .filter(|c| {
-            needle.is_empty()
-                || c.line.to_lowercase().contains(&needle)
-                || c.medium.to_lowercase().contains(&needle)
-                || c.vessel.to_lowercase().contains(&needle)
-        })
+        .filter(|c| needle.matches(&[&c.line, &c.medium, &c.vessel]))
         .collect();
     cultures.sort_by_key(|c| c.line.to_lowercase());
 
@@ -65,19 +60,19 @@ pub(super) fn culture_rows(ui: &mut Ui, lab: &Lab, st: &mut UiState) -> bool {
             culture.display_name(),
             &meta,
             Some((&confluency, theme::tone_fg(&p, tone))),
-            st.selected_culture == Some(culture.id),
+            st.culture.selected == Some(culture.id),
         );
         if response.clicked() {
-            st.selected_culture = Some(culture.id);
+            st.culture.selected = Some(culture.id);
         }
         response.context_menu(|ui| {
             ui.set_min_width(190.0);
             if ui.button("Open line").clicked() {
-                st.selected_culture = Some(culture.id);
+                st.culture.selected = Some(culture.id);
                 ui.close();
             }
             if ui.button("Record passage").clicked() {
-                st.passage = Some(passage_draft(culture));
+                st.culture.dialog = Some(Dialog::Passage(passage_draft(culture)));
                 ui.close();
             }
             if ui.button("Copy line name").clicked() {
@@ -86,7 +81,7 @@ pub(super) fn culture_rows(ui: &mut Ui, lab: &Lab, st: &mut UiState) -> bool {
             }
             ui.separator();
             if ui.button("Remove line").clicked() {
-                st.confirm_culture = Some(culture.id);
+                st.culture.dialog = Some(Dialog::DeleteLine(culture.id));
                 ui.close();
             }
         });
@@ -105,7 +100,8 @@ fn passage_draft(culture: &Culture) -> PassageDraft {
 
 pub(super) fn culture(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     let Some(index) = st
-        .selected_culture
+        .culture
+        .selected
         .and_then(|id| lab.cultures.iter().position(|c| c.id == id))
     else {
         widgets::detail(ui, |ui| {
@@ -115,8 +111,7 @@ pub(super) fn culture(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut 
                 "Choose a line from the list, or add the one you keep in culture.",
                 "Add a cell line",
             ) {
-                actions::new_culture(lab, st);
-                *dirty = true;
+                create(lab, st, dirty);
             }
         });
         return;
@@ -125,22 +120,20 @@ pub(super) fn culture(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut 
     let mut freeze = false;
     widgets::detail(ui, |ui| {
         let culture = &mut lab.cultures[index];
-        let focus = st.focus_title == Some(culture.id);
-        if focus {
-            st.focus_title = None;
-        }
+        let focus = st.take_focus(culture.id);
 
-        let mut line = std::mem::take(&mut culture.line);
-        *dirty |= widgets::record_header(ui, &mut line, "Cell line", focus, |ui| {
-            if widgets::more_menu(ui, "Remove line") {
-                st.confirm_culture = Some(culture.id);
-            }
+        let (mut delete, mut passage) = (false, false);
+        *dirty |= widgets::record_header(ui, &mut culture.line, "Cell line", focus, |ui| {
+            delete = widgets::more_menu(ui, "Remove line");
             freeze = ui.button("Freeze vials").clicked();
-            if widgets::primary_button(ui, "Record passage").clicked() {
-                st.passage = Some(passage_draft(culture));
-            }
+            passage = widgets::primary_button(ui, "Record passage").clicked();
         });
-        culture.line = line;
+        if delete {
+            st.culture.dialog = Some(Dialog::DeleteLine(culture.id));
+        }
+        if passage {
+            st.culture.dialog = Some(Dialog::Passage(passage_draft(culture)));
+        }
 
         let mut facts = vec![
             (
@@ -238,8 +231,7 @@ pub(super) fn culture(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut 
         );
     });
     if freeze {
-        actions::new_freeze(lab, st, st.selected_culture);
-        *dirty = true;
+        create_batch(lab, st, dirty, st.culture.selected);
     }
 }
 
@@ -359,10 +351,10 @@ pub(super) fn passage_modal(
             protocol_id: passage_protocol,
         });
 
-        st.passage = None;
+        st.culture.dialog = None;
         st.notify(format!("Passage P{new_passage} recorded in the notebook"));
         *dirty = true;
     } else if cancelled {
-        st.passage = None;
+        st.culture.dialog = None;
     }
 }

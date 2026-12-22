@@ -6,240 +6,16 @@ use std::time::Instant;
 use chrono::{DateTime, Local};
 use egui::{Align, Layout, Margin, RichText, pos2, vec2};
 
-use crate::calculators::{self, CalcState, CalcTab};
+use crate::calculators::{self, CalcTab};
 use crate::format::format_time;
 use crate::lab::{Lab, ThemeChoice};
-use crate::notebook::model::NoteStatus;
-use crate::stocks::model::StockKind;
 use crate::storage;
 use crate::theme::{self, Tone};
+use crate::ui_state::{AppDialog, UiState, View};
 use crate::widgets;
-use crate::{
-    actions,
-    culture::{PassageDraft, ThawDraft},
-    plates::PlateUi,
-};
 use crate::{
     culture, dashboard, demo, inventory, notebook, plates, protocols, settings, stocks, timers,
 };
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum View {
-    #[default]
-    Overview,
-    Notebook,
-    Protocols,
-    Plates,
-    Culture,
-    Stocks,
-    Inventory,
-    Timers,
-    Calculators,
-    Settings,
-}
-
-impl View {
-    /// Sidebar order, which Ctrl+1…9 follows.
-    pub const ALL: [Self; 10] = [
-        Self::Overview,
-        Self::Notebook,
-        Self::Protocols,
-        Self::Plates,
-        Self::Culture,
-        Self::Stocks,
-        Self::Inventory,
-        Self::Timers,
-        Self::Calculators,
-        Self::Settings,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Overview => "Overview",
-            Self::Notebook => "Notebook",
-            Self::Protocols => "Protocols",
-            Self::Plates => "Plates",
-            Self::Culture => "Cell culture",
-            Self::Inventory => "Inventory",
-            Self::Stocks => "Strains & stocks",
-            Self::Timers => "Timers",
-            Self::Calculators => "Calculators",
-            Self::Settings => "Settings",
-        }
-    }
-
-    pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|view| {
-            view.label().eq_ignore_ascii_case(key)
-                || matches!(
-                    (key, view),
-                    ("dashboard", Self::Overview)
-                        | ("notes", Self::Notebook)
-                        | ("protocols", Self::Protocols)
-                        | ("plates", Self::Plates)
-                        | ("culture", Self::Culture)
-                        | ("inventory", Self::Inventory)
-                        | ("stocks", Self::Stocks)
-                        | ("timers", Self::Timers)
-                        | ("calculators", Self::Calculators)
-                        | ("settings", Self::Settings)
-                )
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum InventoryFilter {
-    #[default]
-    All,
-    Low,
-    Expiring,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CultureTab {
-    #[default]
-    Growing,
-    Frozen,
-}
-
-pub struct UiState {
-    pub view: View,
-    pub search: String,
-    pub focus_title: Option<u64>,
-    pub selected_note: Option<u64>,
-    pub selected_protocol: Option<u64>,
-    pub selected_culture: Option<u64>,
-    pub culture_tab: CultureTab,
-    pub selected_freeze: Option<u64>,
-    pub confirm_thaw: Option<(u64, usize)>,
-    pub confirm_freeze: Option<u64>,
-    pub thaw: Option<ThawDraft>,
-    /// The protocol whose steps are shown as inputs rather than as text.
-    pub editing_steps: Option<u64>,
-    pub selected_reagent: Option<u64>,
-    pub selected_stock: Option<u64>,
-    pub selected_plate: Option<u64>,
-    pub plate: PlateUi,
-    pub confirm_plate: Option<u64>,
-    pub note_status: Option<NoteStatus>,
-    pub inventory_filter: InventoryFilter,
-    pub stock_kind: Option<StockKind>,
-    pub confirm_note: Option<u64>,
-    pub confirm_protocol: Option<u64>,
-    pub confirm_culture: Option<u64>,
-    pub confirm_reagent: Option<u64>,
-    pub confirm_stock: Option<u64>,
-    pub confirm_timer: Option<u64>,
-    pub passage: Option<PassageDraft>,
-    pub calc: CalcState,
-    pub timer_label: String,
-    pub timer_minutes: u32,
-    pub timer_seconds: u32,
-    pub timer_form: bool,
-    pub sidebar: bool,
-    pub show_shortcuts: bool,
-    pub show_about: bool,
-    pub force_save: bool,
-    pub export_backup: bool,
-    pub reset_confirm: bool,
-    pub load_example_confirm: bool,
-    pub load_example: bool,
-    pub clear_data: bool,
-    pub restore_confirm: Option<PathBuf>,
-    pub toast: Option<(String, Instant)>,
-}
-
-impl Default for UiState {
-    fn default() -> Self {
-        Self {
-            view: View::Overview,
-            search: String::new(),
-            focus_title: None,
-            selected_note: None,
-            selected_protocol: None,
-            selected_culture: None,
-            culture_tab: CultureTab::default(),
-            selected_freeze: None,
-            confirm_thaw: None,
-            confirm_freeze: None,
-            thaw: None,
-            editing_steps: None,
-            selected_reagent: None,
-            selected_stock: None,
-            selected_plate: None,
-            plate: PlateUi::default(),
-            confirm_plate: None,
-            note_status: None,
-            inventory_filter: InventoryFilter::All,
-            stock_kind: None,
-            confirm_note: None,
-            confirm_protocol: None,
-            confirm_culture: None,
-            confirm_reagent: None,
-            confirm_stock: None,
-            confirm_timer: None,
-            passage: None,
-            calc: CalcState::default(),
-            timer_label: String::new(),
-            timer_minutes: 5,
-            timer_seconds: 0,
-            timer_form: false,
-            sidebar: true,
-            show_shortcuts: false,
-            show_about: false,
-            force_save: false,
-            export_backup: false,
-            reset_confirm: false,
-            load_example_confirm: false,
-            load_example: false,
-            clear_data: false,
-            restore_confirm: None,
-            toast: None,
-        }
-    }
-}
-
-impl UiState {
-    pub fn notify(&mut self, text: impl Into<String>) {
-        self.toast = Some((
-            text.into(),
-            Instant::now() + std::time::Duration::from_secs(4),
-        ));
-    }
-
-    pub fn modal_open(&self) -> bool {
-        self.confirm_note.is_some()
-            || self.confirm_protocol.is_some()
-            || self.confirm_culture.is_some()
-            || self.confirm_reagent.is_some()
-            || self.confirm_stock.is_some()
-            || self.confirm_timer.is_some()
-            || self.confirm_plate.is_some()
-            || self.plate.confirm_clear
-            || self.passage.is_some()
-            || self.thaw.is_some()
-            || self.confirm_freeze.is_some()
-            || self.confirm_thaw.is_some()
-            || self.show_shortcuts
-            || self.show_about
-            || self.reset_confirm
-            || self.load_example_confirm
-            || self.restore_confirm.is_some()
-    }
-
-    fn clear_selection(&mut self) {
-        self.selected_note = None;
-        self.selected_protocol = None;
-        self.selected_culture = None;
-        self.selected_freeze = None;
-        self.editing_steps = None;
-        self.selected_reagent = None;
-        self.selected_stock = None;
-        self.selected_plate = None;
-        self.plate = PlateUi::default();
-    }
-}
 
 struct SaveState {
     dirty: bool,
@@ -524,10 +300,7 @@ impl LabTools {
     }
 
     fn start_timer(&mut self, label: &str, secs: u32) {
-        let id = actions::add_timer(&mut self.lab, label, secs);
-        if let Some(timer) = self.lab.timers.iter_mut().find(|t| t.id == id) {
-            timer.start(Local::now());
-        }
+        timers::start(&mut self.lab, label, secs, Local::now());
         self.state.view = View::Timers;
         self.save.dirty = true;
     }
@@ -628,14 +401,13 @@ impl LabTools {
             self.save_now();
         }
         if ui.input_mut(|i| i.consume_shortcut(&sidebar)) {
-            self.state.sidebar = !self.state.sidebar;
+            self.state.sidebar_hidden = !self.state.sidebar_hidden;
         }
         if ui.input_mut(|i| i.consume_shortcut(&prefs)) {
             self.state.view = View::Settings;
         }
         if !self.state.modal_open() && ui.input_mut(|i| i.consume_shortcut(&new_entry)) {
-            actions::new_note(&mut self.lab, &mut self.state);
-            self.save.dirty = true;
+            notebook::create(&mut self.lab, &mut self.state, &mut self.save.dirty);
         }
 
         let keys = [
@@ -939,28 +711,23 @@ impl LabTools {
         ui.menu_button("File", |ui| {
             ui.set_min_width(210.0);
             if Self::menu_item(ui, "New notebook entry", Some(&format!("{MOD}+N"))) {
-                actions::new_note(&mut self.lab, &mut self.state);
-                self.save.dirty = true;
+                notebook::create(&mut self.lab, &mut self.state, &mut self.save.dirty);
                 ui.close();
             }
             if Self::menu_item(ui, "New protocol", None) {
-                actions::new_protocol(&mut self.lab, &mut self.state);
-                self.save.dirty = true;
+                protocols::create(&mut self.lab, &mut self.state, &mut self.save.dirty);
                 ui.close();
             }
             if Self::menu_item(ui, "New plate", None) {
-                actions::new_plate(&mut self.lab, &mut self.state);
-                self.save.dirty = true;
+                plates::create(&mut self.lab, &mut self.state, &mut self.save.dirty);
                 ui.close();
             }
             if Self::menu_item(ui, "New cell line", None) {
-                actions::new_culture(&mut self.lab, &mut self.state);
-                self.save.dirty = true;
+                culture::create(&mut self.lab, &mut self.state, &mut self.save.dirty);
                 ui.close();
             }
             if Self::menu_item(ui, "New reagent", None) {
-                actions::new_reagent(&mut self.lab, &mut self.state);
-                self.save.dirty = true;
+                inventory::create(&mut self.lab, &mut self.state, &mut self.save.dirty);
                 ui.close();
             }
             ui.separator();
@@ -1012,11 +779,11 @@ impl LabTools {
             }
             ui.separator();
             if Self::menu_item(ui, "Toggle sidebar", Some(&format!("{MOD}+B"))) {
-                self.state.sidebar = !self.state.sidebar;
+                self.state.sidebar_hidden = !self.state.sidebar_hidden;
                 ui.close();
             }
             if Self::menu_item(ui, "Keyboard shortcuts", None) {
-                self.state.show_shortcuts = true;
+                self.state.dialog = Some(AppDialog::Shortcuts);
                 ui.close();
             }
         });
@@ -1047,16 +814,16 @@ impl LabTools {
         ui.menu_button("Help", |ui| {
             ui.set_min_width(220.0);
             if Self::menu_item(ui, "Keyboard shortcuts", None) {
-                self.state.show_shortcuts = true;
+                self.state.dialog = Some(AppDialog::Shortcuts);
                 ui.close();
             }
             if Self::menu_item(ui, "Load example lab", None) {
-                self.state.load_example_confirm = true;
+                self.state.dialog = Some(AppDialog::LoadExample);
                 ui.close();
             }
             ui.separator();
             if Self::menu_item(ui, "About LabTools", None) {
-                self.state.show_about = true;
+                self.state.dialog = Some(AppDialog::About);
                 ui.close();
             }
         });
@@ -1211,45 +978,50 @@ impl LabTools {
     }
 
     fn modals(&mut self, ctx: &egui::Context) {
-        if self.state.load_example_confirm
-            && let Some(confirmed) = widgets::confirm(
-                ctx,
-                "load-example",
-                "Load the example lab?",
-                "This replaces everything currently in this lab with the example data. Export a backup first if you want to keep it.",
-                "Load example lab",
-            )
-        {
-            if confirmed {
-                self.load_example();
-            }
-            self.state.load_example_confirm = false;
-        }
-        if let Some(backup) = self.state.restore_confirm.clone() {
-            let name = backup.file_name().unwrap_or_default().to_string_lossy();
-            if let Some(confirmed) = widgets::confirm(
-                ctx,
-                "restore-backup",
-                "Restore this backup?",
-                &format!(
-                    "{name} replaces everything in this lab. The current lab is backed up first."
-                ),
-                "Restore",
-            ) {
-                if confirmed {
-                    self.restore(&backup);
+        match self.state.dialog.clone() {
+            Some(AppDialog::LoadExample) => {
+                if let Some(confirmed) = widgets::confirm(
+                    ctx,
+                    "load-example",
+                    "Load the example lab?",
+                    "This replaces everything currently in this lab with the example data. Export a backup first if you want to keep it.",
+                    "Load example lab",
+                ) {
+                    if confirmed {
+                        self.load_example();
+                    }
+                    self.state.dialog = None;
                 }
-                self.state.restore_confirm = None;
             }
+            Some(AppDialog::Restore(backup)) => {
+                let name = backup.file_name().unwrap_or_default().to_string_lossy();
+                if let Some(confirmed) = widgets::confirm(
+                    ctx,
+                    "restore-backup",
+                    "Restore this backup?",
+                    &format!(
+                        "{name} replaces everything in this lab. The current lab is backed up first."
+                    ),
+                    "Restore",
+                ) {
+                    if confirmed {
+                        self.restore(&backup);
+                    }
+                    self.state.dialog = None;
+                }
+            }
+            _ => {}
         }
         if self.close_blocked {
             self.close_blocked_modal(ctx);
         }
-        if self.state.show_shortcuts {
-            shortcuts_modal(ctx, &mut self.state.show_shortcuts);
-        }
-        if self.state.show_about {
-            about_modal(ctx, &mut self.state.show_about);
+        let open = match self.state.dialog {
+            Some(AppDialog::Shortcuts) => shortcuts_modal(ctx),
+            Some(AppDialog::About) => about_modal(ctx),
+            _ => true,
+        };
+        if !open {
+            self.state.dialog = None;
         }
     }
 
@@ -1294,10 +1066,6 @@ impl LabTools {
         if self.state.export_backup {
             self.state.export_backup = false;
             self.export_backup();
-        }
-        if self.state.load_example {
-            self.state.load_example = false;
-            self.load_example();
         }
         if self.state.clear_data {
             self.state.clear_data = false;
@@ -1374,7 +1142,7 @@ impl LabTools {
 
         self.top_bar(ui);
         self.load_error_banner(ui);
-        if self.state.sidebar {
+        if !self.state.sidebar_hidden {
             self.nav(ui);
         }
         self.central(ui);
@@ -1427,7 +1195,9 @@ fn shortcut_for(index: usize) -> String {
     }
 }
 
-fn shortcuts_modal(ctx: &egui::Context, open: &mut bool) {
+/// False once dismissed.
+fn shortcuts_modal(ctx: &egui::Context) -> bool {
+    let mut open = true;
     let modal = egui::Modal::new(egui::Id::unique("shortcuts-modal")).show(ctx, |ui| {
         let p = theme::palette(ui);
         ui.set_max_width(430.0);
@@ -1471,15 +1241,15 @@ fn shortcuts_modal(ctx: &egui::Context, open: &mut bool) {
             });
         ui.add_space(12.0);
         if ui.button("Close").clicked() {
-            *open = false;
+            open = false;
         }
     });
-    if modal.should_close() {
-        *open = false;
-    }
+    open && !modal.should_close()
 }
 
-fn about_modal(ctx: &egui::Context, open: &mut bool) {
+/// False once dismissed.
+fn about_modal(ctx: &egui::Context) -> bool {
+    let mut open = true;
     let modal = egui::Modal::new(egui::Id::unique("about-modal")).show(ctx, |ui| {
         let p = theme::palette(ui);
         ui.set_max_width(390.0);
@@ -1491,12 +1261,10 @@ fn about_modal(ctx: &egui::Context, open: &mut bool) {
         widgets::small(ui, "Data stays on this computer. No account, no sync, no telemetry.", p.muted);
         ui.add_space(14.0);
         if ui.button("Close").clicked() {
-            *open = false;
+            open = false;
         }
     });
-    if modal.should_close() {
-        *open = false;
-    }
+    open && !modal.should_close()
 }
 
 #[cfg(test)]
@@ -1524,7 +1292,7 @@ mod session {
         let mut first = app_at(&path);
         let mut second = app_at(&path);
         assert!(!first.read_only && second.read_only);
-        actions::new_note(&mut first.lab, &mut first.state);
+        notebook::create(&mut first.lab, &mut first.state, &mut first.save.dirty);
         first.persist();
         second.persist();
         assert_eq!(storage::load(&path).unwrap().notebook.len(), 1);
@@ -1787,11 +1555,15 @@ mod session {
     fn timer_that_ends_while_closed_reports_finished() {
         let path = scratch("expired");
         let mut lab = Lab::default();
-        let id = actions::add_timer(&mut lab, "Spin", 60);
-        if let Some(timer) = lab.timers.iter_mut().find(|t| t.id == id) {
-            timer.paused_secs = 60;
-            timer.ends_at = Some(Local::now() - chrono::Duration::seconds(30));
-        }
+        lab.timers.push(crate::timers::model::BenchTimer {
+            id: lab.next_id,
+            label: "Spin".to_owned(),
+            duration_secs: 60,
+            paused_secs: 60,
+            ends_at: Some(Local::now() - chrono::Duration::seconds(30)),
+            ..Default::default()
+        });
+        lab.next_id += 1;
         storage::save(&lab, &path).expect("seed a running timer");
 
         let mut h = open(path);
@@ -2197,14 +1969,14 @@ mod session {
     fn open_plates(tag: &str, size: egui::Vec2) -> H<'static> {
         let mut h = open_sized(scratch(tag), size);
         h.state_mut().lab = Lab::default();
-        actions::new_plate(&mut h.state_mut().lab, &mut UiState::default());
+        plates::create(&mut h.state_mut().lab, &mut UiState::default(), &mut false);
         h.state_mut().state.view = View::Plates;
         h.run_steps(4);
         h
     }
 
     fn selected_wells(h: &H<'_>) -> usize {
-        h.state().state.plate.selected.len()
+        h.state().state.plates.editor.selected.len()
     }
 
     #[test]

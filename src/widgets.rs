@@ -6,6 +6,7 @@ use egui::{
 };
 
 use crate::format::today;
+use crate::lab::Id;
 use crate::theme::{
     COMPACT_BELOW, FORM_WIDTH, NARROW, NUMBER_WIDTH, RADIUS, SP_LG, SP_MD, SP_SM, SP_XL, SP_XS,
     T_BODY, T_LABEL, T_SECTION, T_TITLE, Tone, display, palette, tone_fg,
@@ -678,4 +679,90 @@ pub fn tabs<T: Copy + PartialEq>(ui: &mut Ui, current: &mut T, items: &[(T, &str
         }
     });
     changed
+}
+
+/// Keeps a list's selection on a record that exists, or picks the default one.
+pub fn ensure_selected(
+    selected: &mut Option<Id>,
+    exists: impl Fn(Id) -> bool,
+    default: impl FnOnce() -> Option<Id>,
+) {
+    if selected.is_none_or(|id| !exists(id)) {
+        *selected = default();
+    }
+}
+
+/// What a list's search box asks for.
+pub struct Needle(String);
+
+impl Needle {
+    pub fn new(search: &str) -> Self {
+        Self(search.trim().to_lowercase())
+    }
+
+    /// An empty search matches everything.
+    pub fn matches(&self, texts: &[&str]) -> bool {
+        self.0.is_empty() || texts.iter().any(|t| t.to_lowercase().contains(&self.0))
+    }
+}
+
+/// A full-width "All …" combo over a list.
+pub fn filter_combo<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    salt: &str,
+    all_label: &str,
+    filter: &mut Option<T>,
+    options: &[(T, &str)],
+) {
+    let current = options
+        .iter()
+        .find(|(value, _)| Some(*value) == *filter)
+        .map_or(all_label, |(_, label)| *label);
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(current)
+        .width(ui.available_width())
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(filter.is_none(), all_label).clicked() {
+                *filter = None;
+            }
+            for (value, label) in options {
+                if ui
+                    .selectable_label(*filter == Some(*value), *label)
+                    .clicked()
+                {
+                    *filter = Some(*value);
+                }
+            }
+        });
+}
+
+#[derive(Clone, Copy)]
+pub enum RowAction {
+    Open,
+    Delete,
+}
+
+/// The items of a list row's context menu; copying the name is done here.
+pub fn record_menu(
+    ui: &mut Ui,
+    open_label: &str,
+    copy_label: &str,
+    name: &str,
+    delete_label: &str,
+) -> Option<RowAction> {
+    let mut action = None;
+    if ui.button(open_label).clicked() {
+        action = Some(RowAction::Open);
+        ui.close();
+    }
+    if ui.button(copy_label).clicked() {
+        ui.ctx().copy_text(name.to_owned());
+        ui.close();
+    }
+    ui.separator();
+    if ui.button(delete_label).clicked() {
+        action = Some(RowAction::Delete);
+        ui.close();
+    }
+    action
 }

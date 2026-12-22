@@ -1,4 +1,3 @@
-mod actions;
 mod app;
 mod calculators;
 mod culture;
@@ -15,6 +14,7 @@ mod stocks;
 mod storage;
 mod theme;
 mod timers;
+mod ui_state;
 mod widgets;
 
 use std::path::PathBuf;

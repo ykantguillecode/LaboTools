@@ -4,10 +4,10 @@ use std::path::Path;
 
 use egui::RichText;
 
-use crate::app::UiState;
 use crate::lab::{Lab, ThemeChoice};
 use crate::storage;
 use crate::theme::{SP_SM, T_LABEL};
+use crate::ui_state::{AppDialog, UiState};
 use crate::widgets;
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool, path: &Path) {
@@ -60,7 +60,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                 ui.ctx().copy_text(path.display().to_string());
             }
             if ui.button("Load example lab").clicked() {
-                st.load_example_confirm = true;
+                st.dialog = Some(AppDialog::LoadExample);
             }
         });
 
@@ -78,7 +78,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                         .monospace(),
                 );
                 if ui.button("Restore").clicked() {
-                    st.restore_confirm = Some(backup.clone());
+                    st.dialog = Some(AppDialog::Restore(backup.clone()));
                 }
                 ui.end_row();
             }
@@ -87,10 +87,10 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         widgets::section(ui, "Help");
         ui.horizontal_wrapped(|ui| {
             if ui.button("Keyboard shortcuts").clicked() {
-                st.show_shortcuts = true;
+                st.dialog = Some(AppDialog::Shortcuts);
             }
             if ui.button("About LabTools").clicked() {
-                st.show_about = true;
+                st.dialog = Some(AppDialog::About);
             }
             widgets::caption(ui, crate::app::VERSION);
         });
@@ -101,11 +101,11 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             "Removes every entry, protocol, culture and reagent. A backup is written first.",
         );
         if widgets::danger_button(ui, "Clear all data").clicked() {
-            st.reset_confirm = true;
+            st.dialog = Some(AppDialog::ClearData);
         }
     });
 
-    if st.reset_confirm
+    if st.dialog == Some(AppDialog::ClearData)
         && let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "reset-lab",
@@ -117,6 +117,6 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         if confirmed {
             st.clear_data = true;
         }
-        st.reset_confirm = false;
+        st.dialog = None;
     }
 }

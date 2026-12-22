@@ -2,9 +2,9 @@
 
 use egui::{RichText, Ui, vec2};
 
-use crate::app::UiState;
 use crate::lab::Lab;
 use crate::theme::{self, SP_LG, SP_MD, SP_SM, SP_XL, T_LABEL, T_READOUT, T_SECTION};
+use crate::ui_state::UiState;
 use crate::widgets;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

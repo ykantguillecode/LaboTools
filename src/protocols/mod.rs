@@ -2,48 +2,80 @@
 
 pub mod model;
 
+use crate::widgets::{Needle, RowAction};
 use chrono::Local;
 use egui::{RichText, Ui, vec2};
 
-use crate::actions;
-use crate::app::UiState;
 use crate::format::format_duration;
-use crate::lab::Lab;
+use crate::lab::{Id, Lab};
 use crate::protocols::model::{Protocol, ProtocolStep};
 use crate::theme::{self, SP_SM, SP_XS, T_LABEL, T_READOUT, T_SECTION, Tone};
+use crate::timers;
+use crate::ui_state::{UiState, View};
 use crate::widgets;
 
-pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
-    if st
-        .selected_protocol
-        .is_some_and(|id| lab.protocols.iter().all(|p| p.id != id))
-    {
-        st.selected_protocol = None;
-    }
-    if st.selected_protocol.is_none() {
-        st.selected_protocol = lab.protocols.iter().max_by_key(|p| p.updated).map(|p| p.id);
+/// Never saved.
+#[derive(Default)]
+pub struct State {
+    pub selected: Option<Id>,
+    /// The protocol whose steps are shown as inputs rather than as text.
+    editing_steps: Option<Id>,
+    confirm_delete: Option<Id>,
+}
+
+impl State {
+    pub fn modal_open(&self) -> bool {
+        self.confirm_delete.is_some()
     }
 
-    let mut wanted = st.selected_protocol;
-    let mut search = st.search.clone();
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
+        self.editing_steps = None;
+    }
+}
+
+pub fn open(st: &mut UiState, id: Id) {
+    st.view = View::Protocols;
+    st.protocols.selected = Some(id);
+}
+
+pub fn create(lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+    let id = lab.new_id();
+    let step = ProtocolStep {
+        id: lab.new_id(),
+        ..Default::default()
+    };
+    lab.protocols.push(Protocol {
+        id,
+        steps: vec![step],
+        ..Protocol::default()
+    });
+    open(st, id);
+    st.created(id);
+    // A new procedure has nothing to read yet.
+    st.protocols.editing_steps = Some(id);
+    *dirty = true;
+}
+
+pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+    widgets::ensure_selected(
+        &mut st.protocols.selected,
+        |id| lab.protocols.iter().any(|p| p.id == id),
+        || lab.protocols.iter().max_by_key(|p| p.updated).map(|p| p.id),
+    );
+
     let mut new_clicked = false;
-    let mut row_delete = None;
 
     widgets::list_panel(ui, "protocol-list").show(ui, |ui| {
             new_clicked = widgets::list_header(ui, "Protocols", false);
-            widgets::search(ui, &mut search, "Search procedures");
+            widgets::search(ui, &mut st.search, "Search procedures");
             ui.add_space(SP_SM);
 
-            let needle = search.trim().to_lowercase();
+            let needle = Needle::new(&st.search);
             let mut protocols: Vec<&Protocol> = lab
                 .protocols
                 .iter()
-                .filter(|p| {
-                    needle.is_empty()
-                        || p.name.to_lowercase().contains(&needle)
-                        || p.category.to_lowercase().contains(&needle)
-                        || p.description.to_lowercase().contains(&needle)
-                })
+                .filter(|p| needle.matches(&[&p.name, &p.category, &p.description]))
                 .collect();
             protocols.sort_by_key(|p| p.name.to_lowercase());
 
@@ -89,43 +121,39 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                             protocol.display_name(),
                             &meta,
                             right,
-                            wanted == Some(protocol.id),
+                            st.protocols.selected == Some(protocol.id),
                         );
+                        let mut action = None;
                         if response.clicked() {
-                            wanted = Some(protocol.id);
+                            action = Some(RowAction::Open);
                         }
-                        let name = protocol.display_name().to_owned();
                         response.context_menu(|ui| {
                             ui.set_min_width(180.0);
-                            if ui.button("Open protocol").clicked() {
-                                wanted = Some(protocol.id);
-                                ui.close();
-                            }
-                            if ui.button("Copy name").clicked() {
-                                ui.ctx().copy_text(name.clone());
-                                ui.close();
-                            }
-                            ui.separator();
-                            if ui.button("Delete protocol").clicked() {
-                                row_delete = Some(protocol.id);
-                                ui.close();
-                            }
+                            action = widgets::record_menu(
+                                ui,
+                                "Open protocol",
+                                "Copy name",
+                                protocol.display_name(),
+                                "Delete protocol",
+                            )
+                            .or(action);
                         });
+                        match action {
+                            Some(RowAction::Open) => st.protocols.selected = Some(protocol.id),
+                            Some(RowAction::Delete) => {
+                                st.protocols.confirm_delete = Some(protocol.id)
+                            }
+                            None => {}
+                        }
                     }
                 });
         });
 
-    st.search = search;
-    st.selected_protocol = wanted;
-    if let Some(id) = row_delete {
-        st.confirm_protocol = Some(id);
-    }
     if new_clicked {
-        actions::new_protocol(lab, st);
-        *dirty = true;
+        create(lab, st, dirty);
     }
 
-    let Some(id) = st.selected_protocol else {
+    let Some(id) = st.protocols.selected else {
         widgets::detail(ui, |ui| {
             if widgets::empty_state(
                 ui,
@@ -133,8 +161,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                 "Pick a procedure from the list, or write a new one.",
                 "New protocol",
             ) {
-                actions::new_protocol(lab, st);
-                *dirty = true;
+                create(lab, st, dirty);
             }
         });
         return;
@@ -142,10 +169,9 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
 
     let mut add_step = false;
     let mut remove_step = None;
-    let mut delete_requested = false;
     let mut timer_request = None;
-    let focus = st.focus_title == Some(id);
-    let editing = st.editing_steps == Some(id);
+    let focus = st.take_focus(id);
+    let editing = st.protocols.editing_steps == Some(id);
     let mut toggle_editing = false;
 
     widgets::detail(ui, |ui| {
@@ -159,7 +185,9 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
 
         let has_steps = !protocol.steps.is_empty();
         changed |= widgets::record_header(ui, &mut protocol.name, "Protocol name", focus, |ui| {
-            delete_requested = widgets::more_menu(ui, "Delete protocol");
+            if widgets::more_menu(ui, "Delete protocol") {
+                st.protocols.confirm_delete = Some(id);
+            }
             if !running {
                 let button = widgets::primary(ui, "Start protocol");
                 start = ui
@@ -286,10 +314,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     });
 
     if toggle_editing {
-        st.editing_steps = (!editing).then_some(id);
-    }
-    if st.focus_title == Some(id) {
-        st.focus_title = None;
+        st.protocols.editing_steps = (!editing).then_some(id);
     }
 
     if add_step {
@@ -313,17 +338,11 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         *dirty = true;
     }
     if let Some((label, secs)) = timer_request {
-        let timer_id = actions::add_timer(lab, label, secs);
-        if let Some(timer) = lab.timers.iter_mut().find(|t| t.id == timer_id) {
-            timer.start(Local::now());
-        }
-        st.view = crate::app::View::Timers;
+        timers::start(lab, label, secs, Local::now());
+        st.view = View::Timers;
         *dirty = true;
     }
-    if delete_requested {
-        st.confirm_protocol = Some(id);
-    }
-    if let Some(protocol_id) = st.confirm_protocol
+    if let Some(protocol_id) = st.protocols.confirm_delete
         && let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "delete-protocol",
@@ -334,10 +353,10 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     {
         if confirmed {
             lab.protocols.retain(|p| p.id != protocol_id);
-            st.selected_protocol = None;
+            st.protocols.selected = None;
             *dirty = true;
         }
-        st.confirm_protocol = None;
+        st.protocols.confirm_delete = None;
     }
 }
 

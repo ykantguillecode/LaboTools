@@ -2,66 +2,77 @@
 
 pub mod model;
 
-use crate::actions;
-use crate::app::UiState;
-use crate::lab::Lab;
+use crate::lab::{Id, Lab};
 use crate::stocks::model::{Stock, StockKind};
 use crate::theme::{self, SP_SM};
+use crate::ui_state::{UiState, View};
 use crate::widgets;
+use crate::widgets::{Needle, RowAction};
+
+/// Never saved.
+#[derive(Default)]
+pub struct State {
+    selected: Option<Id>,
+    kind: Option<StockKind>,
+    confirm_delete: Option<Id>,
+}
+
+impl State {
+    pub fn modal_open(&self) -> bool {
+        self.confirm_delete.is_some()
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
+    }
+}
+
+pub fn open(st: &mut UiState, id: Id) {
+    st.view = View::Stocks;
+    st.stocks.selected = Some(id);
+}
+
+pub fn create(lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+    let id = lab.new_id();
+    lab.stocks.push(Stock {
+        id,
+        ..Stock::default()
+    });
+    open(st, id);
+    st.created(id);
+    *dirty = true;
+}
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
-    if st
-        .selected_stock
-        .is_some_and(|id| lab.stocks.iter().all(|s| s.id != id))
-    {
-        st.selected_stock = None;
-    }
-    if st.selected_stock.is_none() {
-        st.selected_stock = lab.stocks.first().map(|s| s.id);
-    }
+    widgets::ensure_selected(
+        &mut st.stocks.selected,
+        |id| lab.stocks.iter().any(|s| s.id == id),
+        || lab.stocks.first().map(|s| s.id),
+    );
 
-    let mut wanted = st.selected_stock;
-    let mut search = st.search.clone();
-    let mut kind_filter = st.stock_kind;
     let mut new_clicked = false;
-    let mut row_delete = None;
 
     widgets::list_panel(ui, "stock-list").show(ui, |ui| {
             new_clicked = widgets::list_header(ui, "Strains & stocks", true);
-            widgets::search(ui, &mut search, "Search plasmids, strains, boxes");
+            widgets::search(ui, &mut st.search, "Search plasmids, strains, boxes");
             ui.add_space(SP_SM);
 
-            let current = kind_filter.map(StockKind::label).unwrap_or("All types");
-            egui::ComboBox::from_id_salt("stock-kind-filter")
-                .selected_text(current)
-                .width(ui.available_width())
-                .show_ui(ui, |ui| {
-                    if ui.selectable_label(kind_filter.is_none(), "All types").clicked() {
-                        kind_filter = None;
-                    }
-                    for kind in StockKind::ALL {
-                        if ui
-                            .selectable_label(kind_filter == Some(kind), kind.label())
-                            .clicked()
-                        {
-                            kind_filter = Some(kind);
-                        }
-                    }
-                });
+            widgets::filter_combo(
+                ui,
+                "stock-kind-filter",
+                "All types",
+                &mut st.stocks.kind,
+                &StockKind::ALL.map(|k| (k, k.label())),
+            );
             ui.add_space(SP_SM);
 
-            let needle = search.trim().to_lowercase();
+            let needle = Needle::new(&st.search);
             let mut stocks: Vec<&Stock> = lab
                 .stocks
                 .iter()
-                .filter(|s| kind_filter.is_none_or(|kind| s.kind == kind))
+                .filter(|s| st.stocks.kind.is_none_or(|kind| s.kind == kind))
                 .filter(|s| {
-                    needle.is_empty()
-                        || s.name.to_lowercase().contains(&needle)
-                        || s.genotype.to_lowercase().contains(&needle)
-                        || s.resistance.to_lowercase().contains(&needle)
-                        || s.host.to_lowercase().contains(&needle)
-                        || s.location().to_lowercase().contains(&needle)
+                    needle.matches(&[&s.name, &s.genotype, &s.resistance, &s.host, &s.location()])
                 })
                 .collect();
             stocks.sort_by_key(|s| s.name.to_lowercase());
@@ -98,44 +109,37 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                             stock.display_name(),
                             &meta,
                             Some((stock.kind.label(), p.muted)),
-                            wanted == Some(stock.id),
+                            st.stocks.selected == Some(stock.id),
                         );
+                        let mut action = None;
                         if response.clicked() {
-                            wanted = Some(stock.id);
+                            action = Some(RowAction::Open);
                         }
-                        let name = stock.display_name().to_owned();
                         response.context_menu(|ui| {
                             ui.set_min_width(180.0);
-                            if ui.button("Open stock").clicked() {
-                                wanted = Some(stock.id);
-                                ui.close();
-                            }
-                            if ui.button("Copy name").clicked() {
-                                ui.ctx().copy_text(name.clone());
-                                ui.close();
-                            }
-                            ui.separator();
-                            if ui.button("Remove stock").clicked() {
-                                row_delete = Some(stock.id);
-                                ui.close();
-                            }
+                            action = widgets::record_menu(
+                                ui,
+                                "Open stock",
+                                "Copy name",
+                                stock.display_name(),
+                                "Remove stock",
+                            )
+                            .or(action);
                         });
+                        match action {
+                            Some(RowAction::Open) => st.stocks.selected = Some(stock.id),
+                            Some(RowAction::Delete) => st.stocks.confirm_delete = Some(stock.id),
+                            None => {}
+                        }
                     }
                 });
         });
 
-    st.search = search;
-    st.stock_kind = kind_filter;
-    st.selected_stock = wanted;
     if new_clicked {
-        actions::new_stock(lab, st);
-        *dirty = true;
-    }
-    if let Some(id) = row_delete {
-        st.confirm_stock = Some(id);
+        create(lab, st, dirty);
     }
 
-    let Some(id) = st.selected_stock else {
+    let Some(id) = st.stocks.selected else {
         widgets::detail(ui, |ui| {
             if widgets::empty_state(
                 ui,
@@ -143,15 +147,13 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                 "Choose a stock from the list, or record a new one.",
                 "Add a stock",
             ) {
-                actions::new_stock(lab, st);
-                *dirty = true;
+                create(lab, st, dirty);
             }
         });
         return;
     };
 
-    let mut delete_requested = false;
-    let focus = st.focus_title == Some(id);
+    let focus = st.take_focus(id);
 
     widgets::detail(ui, |ui| {
         let Some(stock) = lab.stocks.iter_mut().find(|s| s.id == id) else {
@@ -163,7 +165,11 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             &mut stock.name,
             "Plasmid, strain or vial",
             focus,
-            |ui| delete_requested = widgets::more_menu(ui, "Delete stock"),
+            |ui| {
+                if widgets::more_menu(ui, "Delete stock") {
+                    st.stocks.confirm_delete = Some(id);
+                }
+            },
         );
 
         widgets::section(ui, "Identity");
@@ -213,13 +219,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         *dirty |= widgets::multiline(ui, "Provenance, sequencing, cautions", &mut stock.notes, 4);
     });
 
-    if st.focus_title == Some(id) {
-        st.focus_title = None;
-    }
-    if delete_requested {
-        st.confirm_stock = Some(id);
-    }
-    if let Some(stock_id) = st.confirm_stock
+    if let Some(stock_id) = st.stocks.confirm_delete
         && let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "delete-stock",
@@ -230,9 +230,9 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     {
         if confirmed {
             lab.stocks.retain(|s| s.id != stock_id);
-            st.selected_stock = None;
+            st.stocks.selected = None;
             *dirty = true;
         }
-        st.confirm_stock = None;
+        st.stocks.confirm_delete = None;
     }
 }

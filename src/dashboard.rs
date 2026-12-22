@@ -3,8 +3,6 @@
 use chrono::Local;
 use egui::Ui;
 
-use crate::actions;
-use crate::app::{CultureTab, UiState, View};
 use crate::culture::model::CultureStatus;
 use crate::format::{
     format_date, format_duration, format_quantity, relative_days, short_date, today, weekday_name,
@@ -12,7 +10,9 @@ use crate::format::{
 use crate::lab::Lab;
 use crate::notebook::model::NoteStatus;
 use crate::theme::{self, SP_SM, SP_XL, Tone};
+use crate::ui_state::{AppDialog, UiState, View};
 use crate::widgets;
+use crate::{culture, inventory, notebook, protocols};
 
 #[derive(Clone, Copy)]
 enum Target {
@@ -124,23 +124,10 @@ fn kind(target: Target) -> &'static str {
 fn open(st: &mut UiState, target: Target) {
     st.search.clear();
     match target {
-        Target::Note(id) => {
-            st.view = View::Notebook;
-            st.selected_note = Some(id);
-        }
-        Target::Protocol(id) => {
-            st.view = View::Protocols;
-            st.selected_protocol = Some(id);
-        }
-        Target::Culture(id) => {
-            st.view = View::Culture;
-            st.culture_tab = CultureTab::Growing;
-            st.selected_culture = Some(id);
-        }
-        Target::Reagent(id) => {
-            st.view = View::Inventory;
-            st.selected_reagent = Some(id);
-        }
+        Target::Note(id) => notebook::open(st, id),
+        Target::Protocol(id) => protocols::open(st, id),
+        Target::Culture(id) => culture::open(st, id),
+        Target::Reagent(id) => inventory::open(st, id),
     }
 }
 
@@ -150,8 +137,7 @@ pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
         let subtitle = format!("{} · {}", weekday_name(today()), format_date(today()));
         widgets::page_header(ui, "Overview", &subtitle, |ui| {
             if widgets::primary_button(ui, "New entry").clicked() {
-                actions::new_note(lab, st);
-                *dirty = true;
+                notebook::create(lab, st, dirty);
             }
         });
 
@@ -271,8 +257,7 @@ fn bench(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
 
 fn recent(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
     widgets::section(ui, "Recent entries");
-    let mut notes: Vec<_> = lab.notebook.iter().collect();
-    notes.sort_by(|a, b| b.date.cmp(&a.date).then(b.created.cmp(&a.created)));
+    let notes = lab.notes_newest_first();
     if notes.is_empty() {
         widgets::caption(ui, "Nothing written yet. Start with what you did today.");
     }
@@ -319,8 +304,7 @@ fn gaps(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
             "Add a cell line",
         )
     {
-        actions::new_culture(lab, st);
-        *dirty = true;
+        culture::create(lab, st, dirty);
     }
     if lab.reagents.is_empty()
         && offer(
@@ -330,8 +314,7 @@ fn gaps(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
             "Add a reagent",
         )
     {
-        actions::new_reagent(lab, st);
-        *dirty = true;
+        inventory::create(lab, st, dirty);
     }
     if lab.protocols.is_empty()
         && offer(
@@ -341,8 +324,7 @@ fn gaps(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
             "Write a protocol",
         )
     {
-        actions::new_protocol(lab, st);
-        *dirty = true;
+        protocols::create(lab, st, dirty);
     }
 }
 
@@ -358,8 +340,7 @@ fn onboarding(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
         "A line, its medium, passage number and confluency.",
         "Add line",
     ) {
-        actions::new_culture(lab, st);
-        *dirty = true;
+        culture::create(lab, st, dirty);
     }
     if offer(
         ui,
@@ -367,8 +348,7 @@ fn onboarding(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
         "A procedure broken into timed steps you can run.",
         "New protocol",
     ) {
-        actions::new_protocol(lab, st);
-        *dirty = true;
+        protocols::create(lab, st, dirty);
     }
     if offer(
         ui,
@@ -376,15 +356,14 @@ fn onboarding(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
         "What you did, what you used, what happened.",
         "Write entry",
     ) {
-        actions::new_note(lab, st);
-        *dirty = true;
+        notebook::create(lab, st, dirty);
     }
 
     ui.add_space(SP_XL);
     ui.horizontal_wrapped(|ui| {
         widgets::caption(ui, "Want to see a populated lab first?");
         if ui.button("Load example lab").clicked() {
-            st.load_example_confirm = true;
+            st.dialog = Some(AppDialog::LoadExample);
         }
     });
 }

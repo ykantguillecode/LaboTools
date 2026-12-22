@@ -9,8 +9,8 @@ use egui::{
 
 use super::colours;
 use super::model::{Plate, Pos, WELL_COLOURS, Well, WellEdit, rectangle, row_name, well_name};
-use crate::app::UiState;
 use crate::theme::{self, SP_MD, SP_SM, SP_XS, T_BODY, T_LABEL};
+use crate::ui_state::UiState;
 use crate::widgets;
 
 pub(super) const HEADER: f32 = 24.0;
@@ -209,7 +209,7 @@ pub(super) fn grid(ui: &mut Ui, plate: &mut Plate, st: &mut UiState, dirty: &mut
         )
     };
     let modifiers = ui.input(|i| i.modifiers);
-    let ui_state = &mut st.plate;
+    let ui_state = &mut st.plates.editor;
     let mut take_focus = false;
 
     let header = |ui: &mut Ui, rect: Rect, text: String, name: String| {
@@ -348,7 +348,7 @@ pub(super) fn grid(ui: &mut Ui, plate: &mut Plate, st: &mut UiState, dirty: &mut
 }
 
 fn keyboard(ui: &mut Ui, grid_id: Id, plate: &mut Plate, st: &mut UiState, dirty: &mut bool) {
-    let has_selection = !st.plate.selected.is_empty();
+    let has_selection = !st.plates.editor.selected.is_empty();
     ui.memory_mut(|m| {
         m.set_focus_lock_filter(
             grid_id,
@@ -362,7 +362,7 @@ fn keyboard(ui: &mut Ui, grid_id: Id, plate: &mut Plate, st: &mut UiState, dirty
         );
     });
     let (rows, cols) = plate.format.size();
-    let state = &mut st.plate;
+    let state = &mut st.plates.editor;
     let (r, c) = state.cursor;
     let moves = [
         (Key::ArrowUp, (r.saturating_sub(1), c)),
@@ -429,7 +429,7 @@ fn request_clear(plate: &mut Plate, state: &mut PlateUi, dirty: &mut bool) {
 
 pub(super) fn inspector(ui: &mut Ui, plate: &mut Plate, st: &mut UiState, dirty: &mut bool) {
     let p = theme::palette(ui);
-    let state = &mut st.plate;
+    let state = &mut st.plates.editor;
     state.sync(plate);
 
     let n = state.selected.len();

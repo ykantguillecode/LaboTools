@@ -113,6 +113,12 @@ impl Lab {
             && self.freezes.is_empty()
     }
 
+    pub fn notes_newest_first(&self) -> Vec<&Note> {
+        let mut notes: Vec<&Note> = self.notebook.iter().collect();
+        notes.sort_by_key(|n| std::cmp::Reverse((n.date, n.created)));
+        notes
+    }
+
     /// Removes a notebook entry and the links that pointed at it.
     pub fn delete_note(&mut self, id: Id) {
         self.notebook.retain(|n| n.id != id);

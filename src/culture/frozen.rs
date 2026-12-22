@@ -1,14 +1,14 @@
 //! Frozen vials: list rows, detail and the thaw dialog.
 
+use crate::widgets::Needle;
 use egui::{RichText, Ui};
 
-use super::ThawDraft;
 use super::model::{FreezeBatch, Thaw};
-use crate::actions;
-use crate::app::{CultureTab, UiState};
+use super::{Dialog, ThawDraft, create_batch, open};
 use crate::format::today;
 use crate::lab::Lab;
 use crate::theme::{self, SP_LG, SP_SM, SP_XS, T_SECTION, Tone};
+use crate::ui_state::UiState;
 use crate::widgets;
 
 fn line_name(batch: &FreezeBatch) -> &str {
@@ -24,15 +24,11 @@ fn left_of(batch: &FreezeBatch) -> String {
 }
 
 pub(super) fn batch_rows(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
-    let needle = st.search.trim().to_lowercase();
+    let needle = Needle::new(&st.search);
     let mut batches: Vec<&FreezeBatch> = lab
         .freezes
         .iter()
-        .filter(|b| {
-            needle.is_empty()
-                || b.line.to_lowercase().contains(&needle)
-                || b.location.to_lowercase().contains(&needle)
-        })
+        .filter(|b| needle.matches(&[&b.line, &b.location]))
         .collect();
     batches.sort_by_key(|b| std::cmp::Reverse((b.frozen, b.id)));
 
@@ -60,18 +56,19 @@ pub(super) fn batch_rows(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
             line_name(batch),
             &meta,
             Some((&left_of(batch), theme::tone_fg(&p, tone))),
-            st.selected_freeze == Some(batch.id),
+            st.culture.selected_batch == Some(batch.id),
         )
         .clicked()
         {
-            st.selected_freeze = Some(batch.id);
+            st.culture.selected_batch = Some(batch.id);
         }
     }
 }
 
 pub(super) fn batch(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     let Some(index) = st
-        .selected_freeze
+        .culture
+        .selected_batch
         .and_then(|id| lab.freezes.iter().position(|b| b.id == id))
     else {
         widgets::detail(ui, |ui| {
@@ -81,8 +78,7 @@ pub(super) fn batch(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bo
                 "Log each batch you freeze, then record every vial you thaw.",
                 "Log frozen vials",
             ) {
-                actions::new_freeze(lab, st, None);
-                *dirty = true;
+                create_batch(lab, st, dirty, None);
             }
         });
         return;
@@ -94,32 +90,30 @@ pub(super) fn batch(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bo
         .map(|c| (c.id, c.display_name().to_owned()));
     widgets::detail(ui, |ui| {
         let batch = &mut lab.freezes[index];
-        let focus = st.focus_title == Some(batch.id);
-        if focus {
-            st.focus_title = None;
-        }
+        let focus = st.take_focus(batch.id);
 
-        let mut line = std::mem::take(&mut batch.line);
-        *dirty |= widgets::record_header(ui, &mut line, "Cell line", focus, |ui| {
-            if widgets::more_menu(ui, "Delete batch") {
-                st.confirm_freeze = Some(batch.id);
-            }
-            let thaw = widgets::primary(ui, "Thaw");
-            if ui
-                .add_enabled(batch.remaining() > 0, thaw)
+        let remaining = batch.remaining();
+        let (mut delete, mut thaw) = (false, false);
+        *dirty |= widgets::record_header(ui, &mut batch.line, "Cell line", focus, |ui| {
+            delete = widgets::more_menu(ui, "Delete batch");
+            let button = widgets::primary(ui, "Thaw");
+            thaw = ui
+                .add_enabled(remaining > 0, button)
                 .on_disabled_hover_text("No vials left")
-                .clicked()
-            {
-                st.thaw = Some(ThawDraft {
-                    batch: batch.id,
-                    date: today(),
-                    vials: 1,
-                    viability: None,
-                    note: String::new(),
-                });
-            }
+                .clicked();
         });
-        batch.line = line;
+        if delete {
+            st.culture.dialog = Some(Dialog::DeleteBatch(batch.id));
+        }
+        if thaw {
+            st.culture.dialog = Some(Dialog::Thaw(ThawDraft {
+                batch: batch.id,
+                date: today(),
+                vials: 1,
+                viability: None,
+                note: String::new(),
+            }));
+        }
 
         widgets::meta(
             ui,
@@ -135,8 +129,7 @@ pub(super) fn batch(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bo
         if let Some((id, name)) = &source
             && ui.link(format!("From culture {name}")).clicked()
         {
-            st.selected_culture = Some(*id);
-            st.culture_tab = CultureTab::Growing;
+            open(st, *id);
             st.search.clear();
         }
 
@@ -209,7 +202,7 @@ pub(super) fn batch(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bo
                     widgets::caption(ui, &thaw.note);
                 }
                 if ui.button("Remove thaw").clicked() {
-                    st.confirm_thaw = Some((batch.id, i));
+                    st.culture.dialog = Some(Dialog::RemoveThaw(batch.id, i));
                 }
             });
         }
@@ -226,7 +219,7 @@ pub(super) fn thaw_modal(
     mut draft: ThawDraft,
 ) {
     let Some(batch) = lab.freezes.iter_mut().find(|b| b.id == draft.batch) else {
-        st.thaw = None;
+        st.culture.dialog = None;
         return;
     };
     let mut confirmed = false;
@@ -275,10 +268,10 @@ pub(super) fn thaw_modal(
             st.notify(format!("{}: {}", line_name(batch), left_of(batch)));
             *dirty = true;
         }
-        st.thaw = None;
+        st.culture.dialog = None;
     } else if cancelled || modal.should_close() {
-        st.thaw = None;
+        st.culture.dialog = None;
     } else {
-        st.thaw = Some(draft);
+        st.culture.dialog = Some(Dialog::Thaw(draft));
     }
 }
