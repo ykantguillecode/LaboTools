@@ -384,8 +384,8 @@ impl LabTools {
             // Built from the tab list, so the menu and the calculator screen can
             // never drift apart in names or in what is reachable.
             ui.menu_button("Calculators", |ui| {
-                for (tab, label) in CalcTab::ALL {
-                    if Self::menu_item(ui, label, None) {
+                for tab in CalcTab::all() {
+                    if Self::menu_item(ui, tab.label(), None) {
                         self.open_calc(tab);
                         ui.close();
                     }
@@ -539,7 +539,7 @@ impl LabTools {
                     View::Inventory => inventory::show(ui, lab, st, dirty),
                     View::Stocks => stocks::show(ui, lab, st, dirty),
                     View::Timers => timers::show(ui, lab, st, dirty),
-                    View::Calculators => calculators::show(ui, lab, st, dirty),
+                    View::Calculators => calculators::show(ui, &mut st.calc),
                     View::Settings => return settings::show(ui, lab, st, dirty, &path),
                 }
                 None
@@ -1480,7 +1480,8 @@ mod session {
         let mut h = headless();
         click(&mut h, "Tools", 0);
         click(&mut h, "Calculators", 0);
-        for (_, label) in CalcTab::ALL {
+        for tab in CalcTab::all() {
+            let label = tab.label();
             assert!(exists(&h, label), "the Tools menu is missing {label}");
         }
         click(&mut h, "Serial dilution", 0);
