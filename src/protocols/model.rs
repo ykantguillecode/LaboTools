@@ -1,5 +1,6 @@
 //! Procedures and their timed runs.
 
+use crate::format::or_unnamed;
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 
@@ -33,11 +34,7 @@ impl Default for Protocol {
 
 impl Protocol {
     pub fn display_name(&self) -> &str {
-        if self.name.trim().is_empty() {
-            "Untitled protocol"
-        } else {
-            &self.name
-        }
+        or_unnamed(&self.name, "Untitled protocol")
     }
 
     pub fn total_minutes(&self) -> u32 {
@@ -120,6 +117,12 @@ pub struct ProtocolStep {
     pub title: String,
     pub detail: String,
     pub minutes: u32,
+}
+
+impl ProtocolStep {
+    pub fn display_title(&self) -> &str {
+        or_unnamed(&self.title, "Untitled step")
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

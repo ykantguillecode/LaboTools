@@ -1,5 +1,6 @@
 //! Notebook entries.
 
+use crate::format::or_unnamed;
 use chrono::{DateTime, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
@@ -38,11 +39,7 @@ impl Default for Note {
 
 impl Note {
     pub fn display_title(&self) -> &str {
-        if self.title.trim().is_empty() {
-            "Untitled entry"
-        } else {
-            &self.title
-        }
+        or_unnamed(&self.title, "Untitled entry")
     }
 }
 

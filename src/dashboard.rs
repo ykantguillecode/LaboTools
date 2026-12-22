@@ -1,5 +1,7 @@
 //! Overview: what the bench needs today.
 
+use crate::culture::model::Culture;
+use crate::inventory::model::Reagent;
 use chrono::Local;
 use egui::Ui;
 
@@ -75,7 +77,7 @@ fn collect_alerts(lab: &Lab) -> Vec<Alert> {
             tone = Tone::Bad;
             let days = reagent.days_to_expiry().unwrap_or(0).abs();
             issues.push(format!("expired {} days ago", days));
-        } else if reagent.expires_within(30)
+        } else if reagent.expires_soon()
             && let Some(days) = reagent.days_to_expiry()
         {
             issues.push(format!("expires in {} days", days.max(0)));
@@ -169,7 +171,11 @@ fn attention(ui: &mut Ui, alerts: &[Alert], st: &mut UiState) {
     if alerts.is_empty() {
         widgets::caption(
             ui,
-            "Nothing: no line is above 85% confluency, and no reagent expires in the next 30 days.",
+            &format!(
+                "Nothing: no line is above {}% confluency, and no reagent expires in the next {} days.",
+                Culture::PASSAGE_FROM,
+                Reagent::EXPIRY_WARNING_DAYS
+            ),
         );
     }
     let p = theme::palette(ui);
@@ -200,7 +206,7 @@ fn bench(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
     let mut any = false;
 
     for timer in &lab.timers {
-        let finished = timer.done && !timer.acknowledged;
+        let finished = timer.unseen();
         if !timer.is_running() && !finished {
             continue;
         }

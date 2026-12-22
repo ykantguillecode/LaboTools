@@ -59,7 +59,6 @@ pub fn start(lab: &mut Lab, label: impl Into<String>, secs: u32, now: chrono::Da
 }
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
-    let mut start_request = false;
     let mut remove_request = None;
     let now = Local::now();
 
@@ -86,7 +85,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         let finished: Vec<String> = lab
             .timers
             .iter()
-            .filter(|t| t.done && !t.acknowledged)
+            .filter(|t| t.unseen())
             .map(|t| t.display_label().to_owned())
             .collect();
         if !finished.is_empty() {
@@ -133,7 +132,21 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                     .on_disabled_hover_text("Set a duration above zero")
                     .clicked()
                 {
-                    start_request = true;
+                    let label = if st.timers.label.trim().is_empty() {
+                        if secs.is_multiple_of(60) {
+                            format!("{} min timer", secs / 60)
+                        } else {
+                            format!("{secs} s timer")
+                        }
+                    } else {
+                        st.timers.label.trim().to_owned()
+                    };
+                    start(lab, label, secs, now);
+                    st.timers.label.clear();
+                    st.timers.minutes = 5;
+                    st.timers.seconds = 0;
+                    st.timers.form = false;
+                    *dirty = true;
                 }
                 if ui.button("Cancel").clicked() {
                     st.timers.form = false;
@@ -162,27 +175,6 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             });
         }
     });
-
-    if start_request {
-        let secs = st.timers.minutes * 60 + st.timers.seconds;
-        if secs > 0 {
-            let label = if st.timers.label.trim().is_empty() {
-                if secs.is_multiple_of(60) {
-                    format!("{} min timer", secs / 60)
-                } else {
-                    format!("{secs} s timer")
-                }
-            } else {
-                st.timers.label.trim().to_owned()
-            };
-            start(lab, label, secs, now);
-            st.timers.label.clear();
-            st.timers.minutes = 5;
-            st.timers.seconds = 0;
-            st.timers.form = false;
-            *dirty = true;
-        }
-    }
 
     if let Some(timer_id) = remove_request {
         st.timers.confirm_remove = Some(timer_id);

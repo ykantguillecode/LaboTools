@@ -1,5 +1,6 @@
 //! Well plates.
 
+use crate::format::or_unnamed;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
@@ -162,11 +163,7 @@ impl Default for Plate {
 
 impl Plate {
     pub fn display_name(&self) -> &str {
-        if self.name.trim().is_empty() {
-            "Untitled plate"
-        } else {
-            &self.name
-        }
+        or_unnamed(&self.name, "Untitled plate")
     }
 
     pub fn well(&self, pos: Pos) -> Option<&Well> {

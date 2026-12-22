@@ -1,5 +1,6 @@
 //! Cell lines and frozen vials.
 
+use crate::format::or_unnamed;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
@@ -47,12 +48,11 @@ impl Default for Culture {
 }
 
 impl Culture {
+    /// Confluency, in percent, from which a passage is due.
+    pub const PASSAGE_FROM: u8 = 85;
+
     pub fn display_name(&self) -> &str {
-        if self.line.trim().is_empty() {
-            "New cell line"
-        } else {
-            &self.line
-        }
+        or_unnamed(&self.line, "New cell line")
     }
 
     pub fn needs_passage(&self) -> bool {
@@ -62,7 +62,7 @@ impl Culture {
         ) {
             return false;
         }
-        self.status == CultureStatus::ReadyToSplit || self.confluency >= 85
+        self.status == CultureStatus::ReadyToSplit || self.confluency >= Self::PASSAGE_FROM
     }
 
     pub fn feed_age_days(&self) -> i64 {
@@ -155,6 +155,10 @@ impl Default for Thaw {
 }
 
 impl FreezeBatch {
+    pub fn display_name(&self) -> &str {
+        or_unnamed(&self.line, "Unnamed line")
+    }
+
     pub fn thawed(&self) -> u32 {
         self.thaws
             .iter()

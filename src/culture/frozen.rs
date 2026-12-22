@@ -5,19 +5,11 @@ use egui::{RichText, Ui};
 
 use super::model::{FreezeBatch, Thaw};
 use super::{Dialog, ThawDraft, create_batch, open};
-use crate::format::today;
+use crate::format::{count, iso_date};
 use crate::lab::Lab;
 use crate::theme::{self, SP_LG, SP_SM, SP_XS, T_SECTION, Tone};
 use crate::ui_state::UiState;
 use crate::widgets;
-
-fn line_name(batch: &FreezeBatch) -> &str {
-    if batch.line.trim().is_empty() {
-        "Unnamed line"
-    } else {
-        &batch.line
-    }
-}
 
 fn left_of(batch: &FreezeBatch) -> String {
     format!("{} of {} left", batch.remaining(), batch.vials)
@@ -53,7 +45,7 @@ pub(super) fn batch_rows(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
         if widgets::list_item(
             ui,
             ("freeze", batch.id),
-            line_name(batch),
+            batch.display_name(),
             &meta,
             Some((&left_of(batch), theme::tone_fg(&p, tone))),
             st.culture.selected_batch == Some(batch.id),
@@ -108,10 +100,7 @@ pub(super) fn batch(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bo
         if thaw {
             st.culture.dialog = Some(Dialog::Thaw(ThawDraft {
                 batch: batch.id,
-                date: today(),
-                vials: 1,
-                viability: None,
-                note: String::new(),
+                thaw: Thaw::default(),
             }));
         }
 
@@ -189,12 +178,8 @@ pub(super) fn batch(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bo
         for (i, thaw) in batch.thaws.iter().enumerate() {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = SP_LG;
-                ui.monospace(thaw.date.format("%Y-%m-%d").to_string());
-                ui.label(format!(
-                    "{} vial{}",
-                    thaw.vials,
-                    if thaw.vials == 1 { "" } else { "s" }
-                ));
+                ui.monospace(iso_date(thaw.date));
+                ui.label(count(thaw.vials as usize, "vial"));
                 if let Some(v) = thaw.viability {
                     ui.label(format!("{v}% viable"));
                 }
@@ -227,17 +212,17 @@ pub(super) fn thaw_modal(
     let modal = egui::Modal::new(egui::Id::unique("thaw-modal")).show(ui.ctx(), |ui| {
         ui.set_width(320.0);
         ui.label(RichText::new("Thaw vials").font(theme::display(T_SECTION)));
-        widgets::caption(ui, &format!("{}: {}", line_name(batch), left_of(batch)));
+        widgets::caption(ui, &format!("{}: {}", batch.display_name(), left_of(batch)));
         ui.add_space(SP_SM);
         let salt = ("thaw-date", batch.id, batch.thaws.len());
-        let mut date = Some(draft.date);
+        let mut date = Some(draft.thaw.date);
         let dated = widgets::date_input_state(ui, salt, "Date", &mut date).valid;
         if let Some(date) = date {
-            draft.date = date;
+            draft.thaw.date = date;
         }
         widgets::field(ui, "Vials", |ui| {
             ui.add(
-                egui::DragValue::new(&mut draft.vials)
+                egui::DragValue::new(&mut draft.thaw.vials)
                     .range(1..=batch.remaining())
                     .speed(0.1),
             );
@@ -246,9 +231,9 @@ pub(super) fn thaw_modal(
             ui,
             ("thaw-viability", batch.id, batch.thaws.len()),
             "Viability, %",
-            &mut draft.viability,
+            &mut draft.thaw.viability,
         );
-        widgets::text(ui, "Note", &mut draft.note);
+        widgets::text(ui, "Note", &mut draft.thaw.note);
         ui.add_space(SP_XS);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let record = widgets::primary(ui, "Record thaw");
@@ -259,13 +244,11 @@ pub(super) fn thaw_modal(
 
     if confirmed {
         let thawed = batch.thaw(Thaw {
-            date: draft.date,
-            vials: draft.vials,
-            viability: draft.viability,
-            note: draft.note.trim().to_owned(),
+            note: draft.thaw.note.trim().to_owned(),
+            ..draft.thaw
         });
         if thawed {
-            st.notify(format!("{}: {}", line_name(batch), left_of(batch)));
+            st.notify(format!("{}: {}", batch.display_name(), left_of(batch)));
             *dirty = true;
         }
         st.culture.dialog = None;

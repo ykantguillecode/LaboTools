@@ -1,5 +1,6 @@
 //! Drawing helpers built on the theme.
 
+use crate::format::{iso_date, parse_iso_date};
 use chrono::NaiveDate;
 use egui::{
     Align2, Color32, Context, CornerRadius, FontId, Margin, RichText, Sense, Stroke, Ui, vec2,
@@ -286,11 +287,7 @@ pub fn date_input_state(
     let id = ui.make_persistent_id(("date-input", salt));
     let mut buf = ui
         .data_mut(|d| d.get_temp::<String>(id))
-        .unwrap_or_else(|| {
-            value
-                .map(|d| d.format("%Y-%m-%d").to_string())
-                .unwrap_or_default()
-        });
+        .unwrap_or_else(|| value.map(iso_date).unwrap_or_default());
 
     let mut changed = false;
     small(ui, label, p.muted);
@@ -308,13 +305,13 @@ pub fn date_input_state(
         }
         if ui.button("Today").clicked() {
             *value = Some(today());
-            buf = today().format("%Y-%m-%d").to_string();
+            buf = iso_date(today());
             row_changed = true;
         }
     });
 
     let trimmed = buf.trim();
-    let parsed = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").ok();
+    let parsed = parse_iso_date(trimmed);
     if row_changed {
         if trimmed.is_empty() {
             *value = None;
@@ -327,12 +324,10 @@ pub fn date_input_state(
     if !trimmed.is_empty() && parsed.is_none() {
         small(ui, "Use the format YYYY-MM-DD.", p.bad);
     } else if !focused && !row_changed {
-        buf = value
-            .map(|d| d.format("%Y-%m-%d").to_string())
-            .unwrap_or_default();
+        buf = value.map(iso_date).unwrap_or_default();
     }
     ui.add_space(SP_SM);
-    let valid = NaiveDate::parse_from_str(buf.trim(), "%Y-%m-%d").is_ok();
+    let valid = parse_iso_date(buf.trim()).is_some();
     ui.data_mut(|d| d.insert_temp(id, buf));
     DateEdit { changed, valid }
 }

@@ -2,7 +2,7 @@
 
 pub mod model;
 
-use crate::format::{format_quantity, today};
+use crate::format::{format_quantity, short_date, today};
 use crate::inventory::model::Reagent;
 use crate::lab::{Id, Lab};
 use crate::theme::{self, SP_SM, Tone};
@@ -84,7 +84,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                 .filter(|r| match st.inventory.filter {
                     InventoryFilter::All => true,
                     InventoryFilter::Low => r.is_low(),
-                    InventoryFilter::Expiring => r.expires_within(30),
+                    InventoryFilter::Expiring => r.expires_soon(),
                 })
                 .filter(|r| needle.matches(&[&r.name, &r.vendor, &r.lot, &r.location]))
                 .collect();
@@ -113,7 +113,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                         let p = theme::palette(ui);
                         let tone = if reagent.is_expired() || reagent.is_low() {
                             Tone::Bad
-                        } else if reagent.expires_within(30) {
+                        } else if reagent.expires_soon() {
                             Tone::Warn
                         } else {
                             Tone::Neutral
@@ -195,7 +195,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         } else if let Some(days) = reagent.days_to_expiry() {
             facts.push((
                 format!("Expires in {} days", days.max(0)),
-                if days <= 30 {
+                if reagent.expires_soon() {
                     Tone::Warn
                 } else {
                     Tone::Neutral
@@ -206,7 +206,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             facts.push(("At or below the refill threshold".to_owned(), Tone::Warn));
         }
         facts.push((
-            format!("Updated {}", reagent.updated.format("%d %b")),
+            format!("Updated {}", short_date(reagent.updated)),
             Tone::Neutral,
         ));
         widgets::meta(ui, &facts);

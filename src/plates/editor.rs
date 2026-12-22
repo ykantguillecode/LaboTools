@@ -9,6 +9,7 @@ use egui::{
 
 use super::colours;
 use super::model::{Plate, Pos, WELL_COLOURS, Well, WellEdit, rectangle, row_name, well_name};
+use crate::format::count;
 use crate::theme::{self, SP_MD, SP_SM, SP_XS, T_BODY, T_LABEL};
 use crate::ui_state::UiState;
 use crate::widgets;
@@ -81,10 +82,14 @@ impl PlateUi {
         };
     }
 
+    fn select(&mut self, wells: BTreeSet<Pos>, cursor: Pos) {
+        self.selected = wells;
+        self.anchor = cursor;
+        self.cursor = cursor;
+    }
+
     fn select_one(&mut self, pos: Pos) {
-        self.anchor = pos;
-        self.cursor = pos;
-        self.selected = BTreeSet::from([pos]);
+        self.select(BTreeSet::from([pos]), pos);
     }
 
     fn extend_to(&mut self, pos: Pos) {
@@ -166,17 +171,8 @@ impl PlateUi {
             colour: d.colour,
             number: d.number,
         };
-        let pending = edit.sample.is_some()
-            || edit.condition.is_some()
-            || edit.replicate.is_some()
-            || edit.colour.is_some()
-            || edit.number;
-        Ok((pending && !self.selected.is_empty()).then_some(edit))
+        Ok((self.pending() && !self.selected.is_empty()).then_some(edit))
     }
-}
-
-pub(super) fn count(n: usize, what: &str) -> String {
-    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 pub(super) fn grid(ui: &mut Ui, plate: &mut Plate, st: &mut UiState, dirty: &mut bool) {
@@ -193,7 +189,7 @@ pub(super) fn grid(ui: &mut Ui, plate: &mut Plate, st: &mut UiState, dirty: &mut
     );
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
     // One tab stop for the whole grid; the wells themselves cannot take focus.
-    let grid_id = Id::unique(("plate-grid", plate.id));
+    let grid_id = grid_id(plate.id);
     let grid = ui.interact(area, grid_id, Sense::focusable_noninteractive());
     grid.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Grid, true, "Plate map"));
     let focused = grid.has_focus();
@@ -255,14 +251,11 @@ pub(super) fn grid(ui: &mut Ui, plate: &mut Plate, st: &mut UiState, dirty: &mut
         }
     }
     if let Some((from, to)) = picked {
-        let add = rectangle(from, to);
+        let mut wells = rectangle(from, to);
         if modifiers.command {
-            ui_state.selected.extend(add);
-        } else {
-            ui_state.selected = add;
+            wells.extend(ui_state.selected.iter().copied());
         }
-        ui_state.anchor = from;
-        ui_state.cursor = from;
+        ui_state.select(wells, from);
         take_focus = true;
     }
 
@@ -407,6 +400,10 @@ fn keyboard(ui: &mut Ui, grid_id: Id, plate: &mut Plate, st: &mut UiState, dirty
     }
 }
 
+fn grid_id(plate: u64) -> Id {
+    Id::unique(("plate-grid", plate))
+}
+
 fn sample_id() -> Id {
     Id::unique("plate-sample")
 }
@@ -506,8 +503,7 @@ pub(super) fn inspector(ui: &mut Ui, plate: &mut Plate, st: &mut UiState, dirty:
         state.refill();
         *dirty = true;
         if submit {
-            let grid = Id::unique(("plate-grid", plate.id));
-            ui.memory_mut(|m| m.request_focus(grid));
+            ui.memory_mut(|m| m.request_focus(grid_id(plate.id)));
         }
     }
 
@@ -568,6 +564,7 @@ pub(super) fn legend(ui: &mut Ui, plate: &Plate, state: &mut PlateUi) {
     let p = theme::palette(ui);
     let dark = ui.visuals().dark_mode;
     widgets::section(ui, "Legend");
+    let spacing = ui.spacing().item_spacing.y;
     ui.spacing_mut().item_spacing.y = 0.0;
     for group in groups {
         let parts: Vec<&str> = [group.sample, group.condition]
@@ -599,12 +596,10 @@ pub(super) fn legend(ui: &mut Ui, plate: &Plate, state: &mut PlateUi) {
             p.text,
         );
         if response.clicked() {
-            state.selected = group.wells.iter().copied().collect();
-            state.anchor = group.wells[0];
-            state.cursor = group.wells[0];
+            state.select(group.wells.iter().copied().collect(), group.wells[0]);
         }
     }
-    ui.spacing_mut().item_spacing.y = SP_SM;
+    ui.spacing_mut().item_spacing.y = spacing;
 }
 
 #[cfg(test)]

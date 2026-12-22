@@ -1,5 +1,6 @@
 //! Bench timers.
 
+use crate::format::or_unnamed;
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 
@@ -33,11 +34,12 @@ impl Default for BenchTimer {
 
 impl BenchTimer {
     pub fn display_label(&self) -> &str {
-        if self.label.trim().is_empty() {
-            "Timer"
-        } else {
-            &self.label
-        }
+        or_unnamed(&self.label, "Timer")
+    }
+
+    /// Finished and not yet dismissed.
+    pub fn unseen(&self) -> bool {
+        self.done && !self.acknowledged
     }
 
     pub fn is_running(&self) -> bool {

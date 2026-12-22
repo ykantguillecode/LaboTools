@@ -1,5 +1,6 @@
 //! Reagents.
 
+use crate::format::or_unnamed;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
@@ -43,12 +44,11 @@ impl Default for Reagent {
 }
 
 impl Reagent {
+    /// How far ahead an expiry date is warned about.
+    pub const EXPIRY_WARNING_DAYS: i64 = 30;
+
     pub fn display_name(&self) -> &str {
-        if self.name.trim().is_empty() {
-            "New reagent"
-        } else {
-            &self.name
-        }
+        or_unnamed(&self.name, "New reagent")
     }
 
     pub fn is_low(&self) -> bool {
@@ -63,7 +63,9 @@ impl Reagent {
         self.days_to_expiry().is_some_and(|d| d < 0)
     }
 
-    pub fn expires_within(&self, days: i64) -> bool {
-        self.days_to_expiry().is_some_and(|d| d <= days)
+    /// Within the warning window, expired ones included.
+    pub fn expires_soon(&self) -> bool {
+        self.days_to_expiry()
+            .is_some_and(|d| d <= Self::EXPIRY_WARNING_DAYS)
     }
 }

@@ -6,7 +6,7 @@ use crate::widgets::{Needle, RowAction};
 use chrono::Local;
 use egui::{RichText, Ui, vec2};
 
-use crate::format::format_duration;
+use crate::format::{format_date, format_duration, or_unnamed};
 use crate::lab::{Id, Lab};
 use crate::protocols::model::{Protocol, ProtocolStep};
 use crate::theme::{self, SP_SM, SP_XS, T_LABEL, T_READOUT, T_SECTION, Tone};
@@ -170,6 +170,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     let mut add_step = false;
     let mut remove_step = None;
     let mut timer_request = None;
+    let mut changed = false;
     let focus = st.take_focus(id);
     let editing = st.protocols.editing_steps == Some(id);
     let mut toggle_editing = false;
@@ -180,7 +181,6 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         };
         let now = Local::now();
         let running = protocol.run.is_some();
-        let mut changed = false;
         let mut start = false;
 
         let has_steps = !protocol.steps.is_empty();
@@ -202,7 +202,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         }
 
         let mut facts = vec![(
-            format!("Updated {}", protocol.updated.format("%d %b %Y")),
+            format!("Updated {}", format_date(protocol.updated.date_naive())),
             Tone::Neutral,
         )];
         if has_steps {
@@ -222,7 +222,9 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         changed |= widgets::multiline(ui, "Description", &mut protocol.description, 3);
 
         if protocol.run.is_some() {
-            run_panel(ui, protocol, &mut timer_request, dirty);
+            let (edited, timer) = run_panel(ui, protocol);
+            changed |= edited;
+            timer_request = timer;
         }
 
         widgets::section(ui, "Steps");
@@ -286,13 +288,11 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                                 }
                             });
                         } else {
-                            let title = if step.title.trim().is_empty() {
-                                "Untitled step"
-                            } else {
-                                &step.title
-                            };
                             ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new(title).font(theme::display(T_SECTION)));
+                                ui.label(
+                                    RichText::new(step.display_title())
+                                        .font(theme::display(T_SECTION)),
+                                );
                                 if step.minutes > 0 {
                                     widgets::caption(ui, &format!("{} min", step.minutes));
                                 }
@@ -306,36 +306,30 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             });
             ui.add_space(SP_SM);
         }
-
-        if changed {
-            protocol.updated = now;
-            *dirty = true;
-        }
     });
 
     if toggle_editing {
         st.protocols.editing_steps = (!editing).then_some(id);
     }
 
-    if add_step {
-        let step_id = lab.new_id();
-        if let Some(protocol) = lab.protocols.iter_mut().find(|p| p.id == id) {
-            protocol.add_step(ProtocolStep {
-                id: step_id,
-                title: String::new(),
-                detail: String::new(),
-                minutes: 5,
-            });
+    let new_step = add_step.then(|| ProtocolStep {
+        id: lab.new_id(),
+        minutes: 5,
+        ..ProtocolStep::default()
+    });
+    if let Some(protocol) = lab.protocols.iter_mut().find(|p| p.id == id) {
+        if let Some(step) = new_step {
+            protocol.add_step(step);
+            changed = true;
+        }
+        if let Some(index) = remove_step {
+            protocol.remove_step(index);
+            changed = true;
+        }
+        if changed {
             protocol.updated = Local::now();
             *dirty = true;
         }
-    }
-    if let Some(step_index) = remove_step
-        && let Some(protocol) = lab.protocols.iter_mut().find(|p| p.id == id)
-    {
-        protocol.remove_step(step_index);
-        protocol.updated = Local::now();
-        *dirty = true;
     }
     if let Some((label, secs)) = timer_request {
         timers::start(lab, label, secs, Local::now());
@@ -388,12 +382,11 @@ fn marker(ui: &mut Ui, index: usize, completed: bool, current: bool) {
     }
 }
 
-fn run_panel(
-    ui: &mut Ui,
-    protocol: &mut Protocol,
-    timer_request: &mut Option<(String, u32)>,
-    dirty: &mut bool,
-) {
+/// The run in progress. Returns whether it changed the protocol, and the step
+/// timer asked for.
+fn run_panel(ui: &mut Ui, protocol: &mut Protocol) -> (bool, Option<(String, u32)>) {
+    let mut changed = false;
+    let mut timer_request = None;
     let p = theme::palette(ui);
     let now = Local::now();
     let elapsed_total = protocol.elapsed_secs(now);
@@ -417,12 +410,7 @@ fn run_panel(
         ),
     );
     ui.label(
-        RichText::new(if step_title.trim().is_empty() {
-            "Untitled step"
-        } else {
-            &step_title
-        })
-        .font(theme::display(T_SECTION)),
+        RichText::new(or_unnamed(&step_title, "Untitled step")).font(theme::display(T_SECTION)),
     );
     if !step_detail.trim().is_empty() {
         ui.label(step_detail);
@@ -449,19 +437,18 @@ fn run_panel(
         if widgets::primary_button(ui, if last { "Finish protocol" } else { "Next step" }).clicked()
         {
             protocol.advance_run(now);
-            protocol.updated = now;
-            *dirty = true;
+            changed = true;
         }
         if ui.button("Start step timer").clicked() && step_minutes > 0 {
-            *timer_request = Some((step_title.clone(), step_minutes.saturating_mul(60)));
+            timer_request = Some((step_title.clone(), step_minutes.saturating_mul(60)));
         }
         if ui.button("Stop run").clicked() {
             protocol.run = None;
-            protocol.updated = now;
-            *dirty = true;
+            changed = true;
         }
     });
 
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(1000));
+    (changed, timer_request)
 }

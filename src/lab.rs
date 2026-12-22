@@ -1,5 +1,6 @@
 //! The lab: everything that is persisted as JSON in one file.
 
+use crate::format::or_unnamed;
 use serde::{Deserialize, Serialize};
 
 use crate::culture::model::{Culture, FreezeBatch};
@@ -38,18 +39,10 @@ impl ThemeChoice {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub theme: ThemeChoice,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            theme: ThemeChoice::System,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -96,11 +89,7 @@ impl Lab {
     }
 
     pub fn display_name(&self) -> &str {
-        if self.name.trim().is_empty() {
-            "My lab"
-        } else {
-            &self.name
-        }
+        or_unnamed(&self.name, "My lab")
     }
 
     pub fn is_empty(&self) -> bool {
@@ -151,7 +140,7 @@ impl Lab {
     pub fn expiring_soon(&self) -> usize {
         self.reagents
             .iter()
-            .filter(|r| r.expires_within(30) && !r.is_expired())
+            .filter(|r| r.expires_soon() && !r.is_expired())
             .count()
     }
 

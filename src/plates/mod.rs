@@ -7,13 +7,13 @@ pub mod model;
 use crate::widgets::Needle;
 use egui::{Layout, Margin, Ui};
 
-use crate::format::short_date;
+use crate::format::{count, short_date};
 use crate::lab::{Id, Lab};
 use crate::notebook;
 use crate::theme::{self, SP_LG, SP_MD, SP_SM, SP_XS, T_TITLE};
 use crate::ui_state::{UiState, View};
 use crate::widgets;
-use editor::{HEADER, PlateUi, count, grid, inspector, legend};
+use editor::{HEADER, PlateUi, grid, inspector, legend};
 use model::{Plate, PlateFormat};
 
 const INSPECTOR_WIDTH: f32 = 220.0;
@@ -189,13 +189,11 @@ fn header(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty: &mu
             ui.menu_button("Copy", |ui| {
                 let plate = &lab.plates[index];
                 let wells = plate.format.positions().count();
-                for (label, kind) in [("Copy as TSV", "TSV"), ("Copy as CSV", "CSV")] {
-                    if ui.button(label).clicked() {
-                        ui.ctx().copy_text(if kind == "TSV" {
-                            plate.to_tsv()
-                        } else {
-                            plate.to_csv()
-                        });
+                type Export = fn(&Plate) -> String;
+                let kinds: [(&str, Export); 2] = [("TSV", Plate::to_tsv), ("CSV", Plate::to_csv)];
+                for (kind, export) in kinds {
+                    if ui.button(format!("Copy as {kind}")).clicked() {
+                        ui.ctx().copy_text(export(plate));
                         st.notify(format!("{wells} wells copied as {kind}"));
                         ui.close();
                     }

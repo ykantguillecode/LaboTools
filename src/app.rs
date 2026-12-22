@@ -429,7 +429,7 @@ impl LabTools {
             .lab
             .timers
             .iter()
-            .filter(|t| t.done && !t.acknowledged)
+            .filter(|t| t.unseen())
             .count();
         let width = if ui.ctx().content_rect().width() < theme::COMPACT_BELOW {
             168.0
@@ -1622,7 +1622,7 @@ mod session {
         assert_eq!(batch.culture_id, Some(h.state().session.lab.cultures[0].id));
 
         click(&mut h, "Thaw", 0);
-        let today = crate::format::today().format("%Y-%m-%d").to_string();
+        let today = crate::format::iso_date(crate::format::today());
         {
             // The batch's own "Frozen on" is today too; the dialog's comes last.
             let dates: Vec<_> = h

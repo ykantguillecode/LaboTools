@@ -1,5 +1,6 @@
 //! Strains and freezer stocks.
 
+use crate::format::or_unnamed;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
@@ -42,11 +43,7 @@ impl Default for Stock {
 
 impl Stock {
     pub fn display_name(&self) -> &str {
-        if self.name.trim().is_empty() {
-            "New stock"
-        } else {
-            &self.name
-        }
+        or_unnamed(&self.name, "New stock")
     }
 
     pub fn location(&self) -> String {

@@ -1,14 +1,12 @@
 //! Lines in culture: list rows, detail and the passage dialog.
 
 use crate::widgets::Needle;
-use chrono::Local;
 use egui::{RichText, Ui};
 
 use super::model::{Culture, CultureStatus};
-use super::{Dialog, PassageDraft, create, create_batch};
+use super::{Dialog, PassageDraft, create, create_batch, record_passage};
 use crate::format::today;
 use crate::lab::Lab;
-use crate::notebook::model::{Note, NoteStatus};
 use crate::theme::{self, SP_SM, SP_XS, T_SECTION, Tone};
 use crate::ui_state::UiState;
 use crate::widgets;
@@ -180,7 +178,11 @@ pub(super) fn culture(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut 
         );
 
         widgets::section(ui, "Schedule and checks");
-        widgets::field(ui, "Confluency (passage is flagged from 85%)", |ui| {
+        let label = format!(
+            "Confluency (passage is flagged from {}%)",
+            Culture::PASSAGE_FROM
+        );
+        widgets::field(ui, &label, |ui| {
             let line = theme::palette(ui).line;
             ui.scope(|ui| {
                 ui.spacing_mut().slider_width = 240.0_f32.min(ui.available_width() - 60.0);
@@ -304,52 +306,7 @@ pub(super) fn passage_modal(
     }
 
     if confirmed {
-        let note_id = lab.new_id();
-        let passage_protocol = lab
-            .protocols
-            .iter()
-            .find(|p| p.name.to_lowercase().contains("passage"))
-            .map(|p| p.id);
-        let mut line_name = String::new();
-        let mut new_passage = 0;
-
-        if let Some(culture) = lab.cultures.iter_mut().find(|c| c.id == draft.culture) {
-            culture.passage = culture.passage.saturating_add(1);
-            culture.last_split = today();
-            culture.confluency = 25;
-            culture.status = CultureStatus::Growing;
-            if !draft.vessel.trim().is_empty() {
-                culture.vessel = draft.vessel.trim().to_owned();
-            }
-            line_name = culture.line.clone();
-            new_passage = culture.passage;
-        }
-
-        let body = format!(
-            "Split 1:{} into {}.{}",
-            draft.ratio,
-            if draft.vessel.trim().is_empty() {
-                "the same vessel"
-            } else {
-                draft.vessel.as_str()
-            },
-            if draft.note.trim().is_empty() {
-                String::new()
-            } else {
-                format!("\n\n{}", draft.note.trim())
-            }
-        );
-        lab.notebook.push(Note {
-            id: note_id,
-            created: Local::now(),
-            date: today(),
-            title: format!("Passaged {} — P{}", line_name, new_passage),
-            body,
-            tags: "cell culture".to_owned(),
-            status: NoteStatus::Completed,
-            experiment: String::new(),
-            protocol_id: passage_protocol,
-        });
+        let new_passage = record_passage(lab, &draft);
 
         st.culture.dialog = None;
         st.notify(format!("Passage P{new_passage} recorded in the notebook"));

@@ -4,16 +4,18 @@ mod frozen;
 mod growing;
 pub mod model;
 
-use chrono::NaiveDate;
+use chrono::Local;
 use egui::Ui;
 
+use crate::format::today;
 use crate::lab::{Id, Lab};
+use crate::notebook::model::{Note, NoteStatus};
 use crate::theme::SP_SM;
 use crate::ui_state::{UiState, View};
 use crate::widgets;
 use frozen::{batch, batch_rows, thaw_modal};
 use growing::{culture, culture_rows, passage_modal};
-use model::{Culture, FreezeBatch};
+use model::{Culture, CultureStatus, FreezeBatch, Thaw};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CultureTab {
@@ -33,10 +35,7 @@ pub struct PassageDraft {
 #[derive(Clone, Debug)]
 pub struct ThawDraft {
     pub batch: u64,
-    pub date: NaiveDate,
-    pub vials: u32,
-    pub viability: Option<f32>,
-    pub note: String,
+    pub thaw: Thaw,
 }
 
 #[derive(Clone, Debug)]
@@ -104,6 +103,59 @@ pub fn create_batch(lab: &mut Lab, st: &mut UiState, dirty: &mut bool, culture: 
     st.culture.selected_batch = Some(id);
     st.created(id);
     *dirty = true;
+}
+
+/// Moves the line to its next passage and files the notebook entry for it.
+/// Returns the new passage number.
+pub fn record_passage(lab: &mut Lab, draft: &PassageDraft) -> u32 {
+    let note_id = lab.new_id();
+    let passage_protocol = lab
+        .protocols
+        .iter()
+        .find(|p| p.name.to_lowercase().contains("passage"))
+        .map(|p| p.id);
+    let mut line_name = String::new();
+    let mut new_passage = 0;
+
+    if let Some(culture) = lab.cultures.iter_mut().find(|c| c.id == draft.culture) {
+        culture.passage = culture.passage.saturating_add(1);
+        culture.last_split = today();
+        culture.confluency = 25;
+        culture.status = CultureStatus::Growing;
+        if !draft.vessel.trim().is_empty() {
+            culture.vessel = draft.vessel.trim().to_owned();
+        }
+        line_name = culture.line.clone();
+        new_passage = culture.passage;
+    }
+
+    let body = format!(
+        "Split 1:{} into {}.{}",
+        draft.ratio,
+        if draft.vessel.trim().is_empty() {
+            "the same vessel"
+        } else {
+            draft.vessel.as_str()
+        },
+        if draft.note.trim().is_empty() {
+            String::new()
+        } else {
+            format!("\n\n{}", draft.note.trim())
+        }
+    );
+    lab.notebook.push(Note {
+        id: note_id,
+        created: Local::now(),
+        date: today(),
+        title: format!("Passaged {} — P{}", line_name, new_passage),
+        body,
+        tags: "cell culture".to_owned(),
+        status: NoteStatus::Completed,
+        experiment: String::new(),
+        protocol_id: passage_protocol,
+    });
+
+    new_passage
 }
 
 pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
@@ -220,5 +272,45 @@ fn dialogs(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
                 st.culture.dialog = None;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocols::model::Protocol;
+
+    #[test]
+    fn a_passage_advances_the_line_and_files_a_linked_note() {
+        let mut lab = Lab::default();
+        lab.protocols.push(Protocol {
+            id: 7,
+            name: "Passage adherent cells".to_owned(),
+            ..Protocol::default()
+        });
+        lab.cultures.push(Culture {
+            id: 8,
+            line: "HeLa".to_owned(),
+            passage: 4,
+            confluency: 90,
+            status: CultureStatus::ReadyToSplit,
+            vessel: "T75".to_owned(),
+            ..Culture::default()
+        });
+        let draft = PassageDraft {
+            culture: 8,
+            ratio: 5,
+            vessel: " T175 ".to_owned(),
+            note: "healthy".to_owned(),
+        };
+        assert_eq!(record_passage(&mut lab, &draft), 5);
+        let culture = &lab.cultures[0];
+        assert_eq!((culture.passage, culture.confluency), (5, 25));
+        assert_eq!(culture.status, CultureStatus::Growing);
+        assert_eq!(culture.vessel, "T175");
+        let note = &lab.notebook[0];
+        assert_eq!(note.title, "Passaged HeLa — P5");
+        assert_eq!(note.body, "Split 1:5 into  T175 .\n\nhealthy");
+        assert_eq!(note.protocol_id, Some(7));
     }
 }
