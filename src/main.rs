@@ -1,13 +1,24 @@
 mod actions;
 mod app;
-mod model;
+mod calculators;
+mod culture;
+mod dashboard;
+mod demo;
+mod format;
+mod inventory;
+mod lab;
+mod notebook;
+mod plates;
+mod protocols;
+mod settings;
+mod stocks;
 mod storage;
 mod theme;
-mod views;
+mod timers;
 
 use std::path::PathBuf;
 
-use model::ThemeChoice;
+use lab::ThemeChoice;
 
 fn main() -> eframe::Result {
     let mut launch = app::Launch::default();

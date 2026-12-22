@@ -1,10 +1,14 @@
 //! Lab notebook: dated entries with status, tags and an optional protocol link.
 
+pub mod model;
+
 use egui::RichText;
 
 use crate::actions;
 use crate::app::UiState;
-use crate::model::{Lab, Note, NoteStatus, short_date};
+use crate::format::short_date;
+use crate::lab::Lab;
+use crate::notebook::model::{Note, NoteStatus};
 use crate::theme::{self, SP_SM, T_LABEL, Tone};
 
 fn status_tone(status: NoteStatus) -> Tone {

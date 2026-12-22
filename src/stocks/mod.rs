@@ -1,8 +1,11 @@
 //! Plasmids, strains, viruses and frozen cell lines.
 
+pub mod model;
+
 use crate::actions;
 use crate::app::UiState;
-use crate::model::{Lab, Stock, StockKind};
+use crate::lab::Lab;
+use crate::stocks::model::{Stock, StockKind};
 use crate::theme::{self, SP_SM};
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {

@@ -1,8 +1,12 @@
 //! Reagent inventory: lots, locations, expiry and low-stock thresholds.
 
+pub mod model;
+
 use crate::actions;
 use crate::app::{InventoryFilter, UiState};
-use crate::model::{Lab, Reagent, format_quantity, today};
+use crate::format::{format_quantity, today};
+use crate::inventory::model::Reagent;
+use crate::lab::Lab;
 use crate::theme::{self, SP_SM, Tone};
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {

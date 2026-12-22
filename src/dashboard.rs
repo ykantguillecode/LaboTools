@@ -5,10 +5,12 @@ use egui::{RichText, Ui};
 
 use crate::actions;
 use crate::app::{CultureTab, UiState, View};
-use crate::model::{
-    CultureStatus, Lab, NoteStatus, format_date, format_duration, format_quantity, relative_days,
-    short_date, today, weekday_name,
+use crate::culture::model::CultureStatus;
+use crate::format::{
+    format_date, format_duration, format_quantity, relative_days, short_date, today, weekday_name,
 };
+use crate::lab::Lab;
+use crate::notebook::model::NoteStatus;
 use crate::theme::{self, SP_SM, SP_XL, T_LABEL, Tone};
 
 #[derive(Clone, Copy)]

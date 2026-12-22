@@ -5,7 +5,7 @@ use std::path::Path;
 use egui::RichText;
 
 use crate::app::UiState;
-use crate::model::{Lab, ThemeChoice};
+use crate::lab::{Lab, ThemeChoice};
 use crate::storage;
 use crate::theme::{self, SP_SM, T_LABEL};
 

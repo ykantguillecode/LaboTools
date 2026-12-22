@@ -8,7 +8,7 @@ use egui::{
     Style, TextStyle, Ui, Visuals, vec2,
 };
 
-use crate::model::ThemeChoice;
+use crate::lab::ThemeChoice;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -124,7 +124,7 @@ pub const COMPACT_BELOW: f32 = 1000.0;
 pub const RADIUS: CornerRadius = CornerRadius::same(4);
 
 /// Well group fills, pale in light and deep in dark so body text reads on both.
-pub const WELL_COLOUR_NAMES: [&str; crate::model::WELL_COLOURS as usize] = [
+pub const WELL_COLOUR_NAMES: [&str; crate::plates::model::WELL_COLOURS as usize] = [
     "Blue", "Orange", "Green", "Yellow", "Purple", "Red", "Grey", "Indigo",
 ];
 
@@ -562,8 +562,8 @@ pub fn date_input(
             row_changed = true;
         }
         if ui.button("Today").clicked() {
-            *value = Some(crate::model::today());
-            buf = crate::model::today().format("%Y-%m-%d").to_string();
+            *value = Some(crate::format::today());
+            buf = crate::format::today().format("%Y-%m-%d").to_string();
             row_changed = true;
         }
     });

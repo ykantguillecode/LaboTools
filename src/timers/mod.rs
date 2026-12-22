@@ -1,14 +1,17 @@
 //! Bench timers that keep running while you do something else.
 
+pub mod model;
+
 use chrono::Local;
 use egui::RichText;
 
 use crate::actions;
 use crate::app::UiState;
-use crate::model::{BenchTimer, format_duration};
+use crate::format::format_duration;
 use crate::theme::{self, SP_MD, SP_SM, T_LABEL, T_READOUT};
+use crate::timers::model::BenchTimer;
 
-pub fn show(ui: &mut egui::Ui, lab: &mut crate::model::Lab, st: &mut UiState, dirty: &mut bool) {
+pub fn show(ui: &mut egui::Ui, lab: &mut crate::lab::Lab, st: &mut UiState, dirty: &mut bool) {
     let mut start_request = false;
     let mut remove_request = None;
     let now = Local::now();

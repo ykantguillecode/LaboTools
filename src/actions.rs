@@ -3,10 +3,14 @@
 use chrono::Local;
 
 use crate::app::{CultureTab, UiState, View};
-use crate::model::{
-    Culture, CultureStatus, FreezeBatch, Lab, Note, NoteStatus, Plate, Protocol, Reagent, Stock,
-    today,
-};
+use crate::culture::model::{Culture, CultureStatus, FreezeBatch};
+use crate::format::today;
+use crate::inventory::model::Reagent;
+use crate::lab::Lab;
+use crate::notebook::model::{Note, NoteStatus};
+use crate::plates::model::Plate;
+use crate::protocols::model::Protocol;
+use crate::stocks::model::Stock;
 
 pub fn new_note(lab: &mut Lab, st: &mut UiState) {
     let id = lab.new_id();
@@ -32,7 +36,7 @@ pub fn new_protocol(lab: &mut Lab, st: &mut UiState) {
         updated: Local::now(),
         ..Protocol::default()
     };
-    protocol.steps.push(crate::model::ProtocolStep {
+    protocol.steps.push(crate::protocols::model::ProtocolStep {
         id: step_id,
         ..Default::default()
     });
@@ -123,7 +127,7 @@ pub fn new_stock(lab: &mut Lab, st: &mut UiState) {
 pub fn add_timer(lab: &mut Lab, label: impl Into<String>, secs: u32) -> u64 {
     let id = lab.new_id();
     let label = label.into();
-    lab.timers.push(crate::model::BenchTimer {
+    lab.timers.push(crate::timers::model::BenchTimer {
         id,
         label: if label.trim().is_empty() {
             "Bench timer".to_owned()

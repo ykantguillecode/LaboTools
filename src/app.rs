@@ -6,14 +6,20 @@ use std::time::Instant;
 use chrono::{DateTime, Local};
 use egui::{Align, Layout, Margin, RichText, pos2, vec2};
 
-use crate::model::{Lab, NoteStatus, StockKind, ThemeChoice, format_time};
+use crate::calculators::{self, CalcState, CalcTab};
+use crate::format::format_time;
+use crate::lab::{Lab, ThemeChoice};
+use crate::notebook::model::NoteStatus;
+use crate::stocks::model::StockKind;
 use crate::storage;
 use crate::theme::{self, Tone};
-use crate::views::{self, calculators::CalcState, calculators::CalcTab};
 use crate::{
     actions,
-    views::culture::{PassageDraft, ThawDraft},
-    views::plates::PlateUi,
+    culture::{PassageDraft, ThawDraft},
+    plates::PlateUi,
+};
+use crate::{
+    culture, dashboard, demo, inventory, notebook, plates, protocols, settings, stocks, timers,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -426,7 +432,7 @@ impl LabTools {
             None => (None, None),
         };
         let (lab, load_error) = if demo {
-            (Lab::demo(), None)
+            (demo::lab(), None)
         } else {
             match storage::load(&path) {
                 Ok(lab) => (lab, None),
@@ -552,7 +558,7 @@ impl LabTools {
         if !self.backed_up() {
             return;
         }
-        let mut lab = Lab::demo();
+        let mut lab = demo::lab();
         lab.settings.theme = self.lab.settings.theme;
         if !self.lab.name.trim().is_empty() {
             lab.name = self.lab.name.clone();
@@ -1182,39 +1188,27 @@ impl LabTools {
                 let mut dirty = self.save.dirty;
                 match self.state.view {
                     View::Overview => {
-                        views::dashboard::show(ui, &mut self.lab, &mut self.state, &mut dirty)
+                        dashboard::show(ui, &mut self.lab, &mut self.state, &mut dirty)
                     }
                     View::Notebook => {
-                        views::notebook::show(ui, &mut self.lab, &mut self.state, &mut dirty)
+                        notebook::show(ui, &mut self.lab, &mut self.state, &mut dirty)
                     }
                     View::Protocols => {
-                        views::protocols::show(ui, &mut self.lab, &mut self.state, &mut dirty)
+                        protocols::show(ui, &mut self.lab, &mut self.state, &mut dirty)
                     }
-                    View::Plates => {
-                        views::plates::show(ui, &mut self.lab, &mut self.state, &mut dirty)
-                    }
-                    View::Culture => {
-                        views::culture::show(ui, &mut self.lab, &mut self.state, &mut dirty)
-                    }
+                    View::Plates => plates::show(ui, &mut self.lab, &mut self.state, &mut dirty),
+                    View::Culture => culture::show(ui, &mut self.lab, &mut self.state, &mut dirty),
                     View::Inventory => {
-                        views::inventory::show(ui, &mut self.lab, &mut self.state, &mut dirty)
+                        inventory::show(ui, &mut self.lab, &mut self.state, &mut dirty)
                     }
-                    View::Stocks => {
-                        views::stocks::show(ui, &mut self.lab, &mut self.state, &mut dirty)
-                    }
-                    View::Timers => {
-                        views::timers::show(ui, &mut self.lab, &mut self.state, &mut dirty)
-                    }
+                    View::Stocks => stocks::show(ui, &mut self.lab, &mut self.state, &mut dirty),
+                    View::Timers => timers::show(ui, &mut self.lab, &mut self.state, &mut dirty),
                     View::Calculators => {
-                        views::calculators::show(ui, &mut self.lab, &mut self.state, &mut dirty)
+                        calculators::show(ui, &mut self.lab, &mut self.state, &mut dirty)
                     }
-                    View::Settings => views::settings::show(
-                        ui,
-                        &mut self.lab,
-                        &mut self.state,
-                        &mut dirty,
-                        &self.path,
-                    ),
+                    View::Settings => {
+                        settings::show(ui, &mut self.lab, &mut self.state, &mut dirty, &self.path)
+                    }
                 }
                 self.save.dirty = dirty;
             });
@@ -1525,6 +1519,7 @@ fn about_modal(ctx: &egui::Context, open: &mut bool) {
 #[cfg(test)]
 mod session {
     use super::*;
+    use crate::demo;
     use egui::accesskit::Role;
     use egui::{Key, Modifiers, vec2};
     use egui_kittest::Harness;
@@ -2069,7 +2064,7 @@ mod session {
     fn a_backup_restores_the_same_content() {
         let path = scratch("restore");
         let mut app = app_at(&path);
-        app.lab = Lab::demo();
+        app.lab = demo::lab();
         let before = content(&app.lab);
 
         app.clear_data();
@@ -2092,7 +2087,7 @@ mod session {
         let path = scratch("backup-fails");
         std::fs::write(storage::backups_dir(&path), "in the way").unwrap();
         let mut app = app_at(&path);
-        app.lab = Lab::demo();
+        app.lab = demo::lab();
         let before = content(&app.lab);
         app.clear_data();
         app.load_example();
@@ -2327,7 +2322,7 @@ mod session {
         assert_eq!(batch.culture_id, Some(h.state().lab.cultures[0].id));
 
         click(&mut h, "Thaw", 0);
-        let today = crate::model::today().format("%Y-%m-%d").to_string();
+        let today = crate::format::today().format("%Y-%m-%d").to_string();
         {
             // The batch's own "Frozen on" is today too; the dialog's comes last.
             let dates: Vec<_> = h

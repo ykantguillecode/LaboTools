@@ -1,0 +1,256 @@
+{
+  "schema": 2,
+  "name": "Format lab",
+  "notebook": [
+    {
+      "id": 1,
+      "created": "2026-03-01T09:10:11.123456Z",
+      "date": "2026-03-01",
+      "title": "Entry",
+      "body": "Body\nsecond line",
+      "tags": "a, b",
+      "status": "running",
+      "experiment": "EXP-1",
+      "protocol_id": 3
+    },
+    {
+      "id": 2,
+      "created": "2026-03-02T10:11:12Z",
+      "date": "2026-03-02",
+      "title": "",
+      "body": "",
+      "tags": "",
+      "status": "planned",
+      "experiment": "",
+      "protocol_id": null
+    }
+  ],
+  "protocols": [
+    {
+      "id": 3,
+      "name": "Proto",
+      "category": "Cat",
+      "description": "Desc",
+      "updated": "2026-03-01T09:10:11.123456Z",
+      "steps": [
+        {
+          "id": 4,
+          "title": "Step",
+          "detail": "Detail",
+          "minutes": 15
+        }
+      ],
+      "run": {
+        "step": 1,
+        "started": "2026-03-01T09:10:11.123456Z",
+        "step_started": "2026-03-02T10:11:12Z",
+        "done": [
+          true
+        ],
+        "finished": "2026-03-02T10:11:12Z"
+      }
+    },
+    {
+      "id": 5,
+      "name": "",
+      "category": "",
+      "description": "",
+      "updated": "2026-03-02T10:11:12Z",
+      "steps": [],
+      "run": null
+    }
+  ],
+  "cultures": [
+    {
+      "id": 6,
+      "line": "HeLa",
+      "origin": "Lab",
+      "medium": "DMEM",
+      "supplement": "10% FBS",
+      "passage": 12,
+      "confluency": 80,
+      "vessel": "T75",
+      "incubator": "2",
+      "last_split": "2026-03-01",
+      "last_feed": "2026-03-02",
+      "mycoplasma": "2026-03-01",
+      "status": "ready_to_split",
+      "notes": "n"
+    },
+    {
+      "id": 7,
+      "line": "",
+      "origin": "",
+      "medium": "",
+      "supplement": "",
+      "passage": 0,
+      "confluency": 0,
+      "vessel": "",
+      "incubator": "",
+      "last_split": "2026-03-01",
+      "last_feed": "2026-03-01",
+      "mycoplasma": null,
+      "status": "contaminated",
+      "notes": ""
+    }
+  ],
+  "reagents": [
+    {
+      "id": 8,
+      "name": "Tris",
+      "vendor": "V",
+      "catalog": "C",
+      "lot": "L",
+      "quantity": 12.5,
+      "unit": "g",
+      "min_quantity": 2.5,
+      "location": "Shelf",
+      "expiry": "2026-03-01",
+      "notes": "n",
+      "updated": "2026-03-02"
+    },
+    {
+      "id": 9,
+      "name": "",
+      "vendor": "",
+      "catalog": "",
+      "lot": "",
+      "quantity": 0.0,
+      "unit": "",
+      "min_quantity": 0.0,
+      "location": "",
+      "expiry": null,
+      "notes": "",
+      "updated": "2026-03-01"
+    }
+  ],
+  "stocks": [
+    {
+      "id": 10,
+      "name": "pUC19",
+      "kind": "cell_line",
+      "genotype": "g",
+      "resistance": "Amp",
+      "host": "DH5a",
+      "freezer": "F1",
+      "box_name": "B2",
+      "position": "C3",
+      "stored": "2026-03-01",
+      "notes": "n"
+    },
+    {
+      "id": 11,
+      "name": "",
+      "kind": "virus",
+      "genotype": "",
+      "resistance": "",
+      "host": "",
+      "freezer": "",
+      "box_name": "",
+      "position": "",
+      "stored": "2026-03-01",
+      "notes": ""
+    }
+  ],
+  "timers": [
+    {
+      "id": 12,
+      "label": "Spin",
+      "duration_secs": 600,
+      "ends_at": "2026-03-01T09:10:11.123456Z",
+      "paused_secs": 42,
+      "done": true,
+      "acknowledged": true
+    },
+    {
+      "id": 13,
+      "label": "",
+      "duration_secs": 60,
+      "ends_at": null,
+      "paused_secs": 0,
+      "done": false,
+      "acknowledged": false
+    }
+  ],
+  "plates": [
+    {
+      "id": 14,
+      "name": "Plate",
+      "format": "w24",
+      "date": "2026-03-01",
+      "note_id": 1,
+      "notes": "n",
+      "wells": [
+        {
+          "row": 1,
+          "col": 2,
+          "sample": "siCtrl",
+          "condition": "24 h",
+          "replicate": 3,
+          "colour": 5
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "name": "",
+      "format": "w6",
+      "date": "2026-03-02",
+      "note_id": null,
+      "notes": "",
+      "wells": [
+        {
+          "row": 0,
+          "col": 0,
+          "sample": "x",
+          "condition": "",
+          "replicate": null,
+          "colour": 0
+        }
+      ]
+    }
+  ],
+  "freezes": [
+    {
+      "id": 16,
+      "line": "HeLa",
+      "culture_id": 6,
+      "passage": 11,
+      "frozen": "2026-03-01",
+      "vials": 5,
+      "location": "LN2",
+      "viability": 92.5,
+      "notes": "n",
+      "thaws": [
+        {
+          "date": "2026-03-02",
+          "vials": 2,
+          "viability": 80.5,
+          "note": "ok"
+        },
+        {
+          "date": "2026-03-02",
+          "vials": 1,
+          "viability": null,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "line": "",
+      "culture_id": null,
+      "passage": 0,
+      "frozen": "2026-03-01",
+      "vials": 0,
+      "location": "",
+      "viability": null,
+      "notes": "",
+      "thaws": []
+    }
+  ],
+  "next_id": 18,
+  "settings": {
+    "theme": "dark"
+  }
+}

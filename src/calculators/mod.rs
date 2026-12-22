@@ -3,7 +3,7 @@
 use egui::{RichText, Ui, vec2};
 
 use crate::app::UiState;
-use crate::model::Lab;
+use crate::lab::Lab;
 use crate::theme::{self, SP_LG, SP_MD, SP_SM, SP_XL, T_LABEL, T_READOUT, T_SECTION};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1423,7 +1423,7 @@ mod tests {
                     if themed {
                         show(ui, state);
                     } else {
-                        theme::apply(ui.ctx(), crate::model::ThemeChoice::Light);
+                        theme::apply(ui.ctx(), crate::lab::ThemeChoice::Light);
                         themed = true;
                     }
                 },

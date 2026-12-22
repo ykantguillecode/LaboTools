@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::model::{Lab, SCHEMA};
+use crate::lab::{Lab, SCHEMA};
 
 pub fn data_path() -> PathBuf {
     if let Some(path) = std::env::var_os("LABTOOLS_DATA") {
@@ -175,6 +175,7 @@ pub fn short_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::demo;
 
     #[test]
     fn a_v1_file_loads_and_is_upgraded() {
@@ -208,12 +209,56 @@ mod tests {
 
     #[test]
     fn plates_and_vials_round_trip() {
-        let lab = Lab::demo();
+        let lab = demo::lab();
         let text = serde_json::to_string(&lab).unwrap();
         let back = parse(&text).unwrap();
         assert_eq!(back.plates[0].wells, lab.plates[0].wells);
         assert_eq!(back.freezes.len(), lab.freezes.len());
         assert_eq!(back.freezes[0].remaining(), lab.freezes[0].remaining());
         assert_eq!(back.freezes[1].viability, None);
+    }
+
+    /// Every field of every record, so that a change to the file format shows up.
+    #[test]
+    fn the_lab_file_format_does_not_change() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/lab-schema2.json");
+        let dir = std::env::temp_dir().join("labtools-storage-format");
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("lab.json");
+        save(&load(&fixture).unwrap(), &path).unwrap();
+        let before = fs::read_to_string(&fixture).unwrap();
+        let after = fs::read_to_string(&path).unwrap();
+        assert_eq!(after.lines().count(), before.lines().count(), "{after}");
+        // Timestamps are written in the local offset, so compare the instants.
+        let instant = |line: &str| {
+            let value = line.trim().split_once(": ")?.1.trim_end_matches(',');
+            chrono::DateTime::parse_from_rfc3339(value.trim_matches('"')).ok()
+        };
+        for (old, new) in before.lines().zip(after.lines()) {
+            match (instant(old), instant(new)) {
+                (Some(a), Some(b)) => assert_eq!(a, b, "{old} / {new}"),
+                _ => assert_eq!(new, old),
+            }
+        }
+    }
+
+    #[test]
+    fn missing_fields_load_with_their_defaults() {
+        let lab = parse(
+            r#"{"timers":[{}],"cultures":[{}],"reagents":[{}],"stocks":[{}],"protocols":[{"run":{}}],"plates":[{}],"freezes":[{"thaws":[{}]}],"notebook":[{}]}"#,
+        )
+        .unwrap();
+        assert_eq!((lab.name.as_str(), lab.next_id), ("My lab", 1));
+        let timer = &lab.timers[0];
+        assert_eq!((timer.duration_secs, timer.paused_secs), (300, 300));
+        let culture = &lab.cultures[0];
+        assert_eq!(culture.status.label(), "Growing");
+        assert_eq!(lab.reagents[0].unit, "mL");
+        assert_eq!(lab.stocks[0].kind.label(), "Plasmid");
+        assert_eq!(lab.protocols[0].run.as_ref().unwrap().step, 0);
+        assert_eq!(lab.plates[0].format.label(), "96-well");
+        assert_eq!(lab.freezes[0].thaws[0].vials, 1);
+        assert_eq!(lab.notebook[0].status.label(), "Completed");
+        assert_eq!(lab.settings.theme.label(), "Follow system");
     }
 }

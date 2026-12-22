@@ -1,11 +1,15 @@
 //! Procedure library with timed, checkable runs.
 
+pub mod model;
+
 use chrono::Local;
 use egui::{RichText, Ui, vec2};
 
 use crate::actions;
 use crate::app::UiState;
-use crate::model::{Lab, Protocol, ProtocolStep, format_duration};
+use crate::format::format_duration;
+use crate::lab::Lab;
+use crate::protocols::model::{Protocol, ProtocolStep};
 use crate::theme::{self, SP_SM, SP_XS, T_LABEL, T_READOUT, T_SECTION, Tone};
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
