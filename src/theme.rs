@@ -1,4 +1,4 @@
-//! Visual language for LabTools: quiet neutrals, one teal accent, dense rows.
+//! Visual language for Severo: quiet neutrals, one teal accent, dense rows.
 
 use std::sync::Arc;
 
@@ -143,7 +143,7 @@ pub fn display(size: f32) -> FontId {
 }
 
 fn install_fonts(ctx: &Context) {
-    let key = egui::Id::unique("labtools/fonts");
+    let key = egui::Id::unique("severo/fonts");
     if ctx.data(|d| d.get_temp::<bool>(key).unwrap_or(false)) {
         return;
     }

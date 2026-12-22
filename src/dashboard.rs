@@ -337,7 +337,7 @@ fn gaps(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
 fn onboarding(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     ui.set_max_width(ui.available_width().min(theme::FORM_WIDTH));
     widgets::section(ui, "Set up the bench");
-    ui.label("LabTools keeps the daily record, the procedures and the stock that supports them. Start with whichever is most useful today.");
+    ui.label("Severo keeps the daily record, the procedures and the stock that supports them. Start with whichever is most useful today.");
     ui.add_space(SP_XL);
 
     if offer(

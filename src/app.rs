@@ -28,7 +28,7 @@ pub struct Launch {
 
 pub const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
-pub struct LabTools {
+pub struct Severo {
     pub session: Session,
     pub state: UiState,
     applied_theme: ThemeChoice,
@@ -40,9 +40,10 @@ pub struct LabTools {
     resize: Option<ResizeDrag>,
 }
 
-impl LabTools {
+impl Severo {
     pub fn new(cc: &eframe::CreationContext<'_>, launch: Launch) -> Self {
-        let mut app = Self::open(crate::session::data_path(), launch.demo);
+        let legacy = crate::storage::legacy_data_path();
+        let mut app = Self::open(crate::session::data_path(), legacy.as_deref(), launch.demo);
         if let Some(theme) = launch.theme {
             app.session.lab.settings.theme = theme;
         }
@@ -55,8 +56,8 @@ impl LabTools {
         app
     }
 
-    fn open(path: PathBuf, demo: bool) -> Self {
-        let session = Session::open(path, demo);
+    fn open(path: PathBuf, legacy: Option<&Path>, demo: bool) -> Self {
+        let session = Session::open(path, legacy, demo);
         let applied_theme = session.lab.settings.theme;
         Self {
             session,
@@ -83,7 +84,7 @@ impl LabTools {
     }
 
     fn ensure_title(&mut self, ctx: &egui::Context) {
-        let title = format!("LabTools — {}", self.session.lab.display_name());
+        let title = format!("Severo — {}", self.session.lab.display_name());
         if title != self.last_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.last_title = title;
@@ -186,7 +187,7 @@ impl LabTools {
                     );
                     ui.add_space(3.0);
                     ui.label(
-                        RichText::new("LabTools")
+                        RichText::new("Severo")
                             .font(theme::display(15.0))
                             .color(p.text),
                     );
@@ -413,7 +414,7 @@ impl LabTools {
                 ui.close();
             }
             ui.separator();
-            if Self::menu_item(ui, "About LabTools", None) {
+            if Self::menu_item(ui, "About Severo", None) {
                 self.state.dialog = Some(AppDialog::About);
                 ui.close();
             }
@@ -516,7 +517,7 @@ impl LabTools {
             )
             .show(ui, |ui| {
                 widgets::small(ui, err, p.bad);
-                widgets::small(ui, "Saving is off: nothing you do here will be kept. Fix the problem above, then restart LabTools.", p.bad);
+                widgets::small(ui, "Saving is off: nothing you do here will be kept. Fix the problem above, then restart Severo.", p.bad);
             });
     }
 
@@ -661,7 +662,7 @@ impl LabTools {
     }
 }
 
-impl LabTools {
+impl Severo {
     /// The whole shell, independent of the windowing layer.
     pub fn ui_root(&mut self, ui: &mut egui::Ui) {
         self.ensure_theme(ui.ctx());
@@ -713,7 +714,7 @@ impl LabTools {
     }
 }
 
-impl eframe::App for LabTools {
+impl eframe::App for Severo {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.ui_root(ui);
     }
@@ -777,7 +778,7 @@ fn about_modal(ctx: &egui::Context) -> bool {
     let modal = egui::Modal::new(egui::Id::unique("about-modal")).show(ctx, |ui| {
         let p = theme::palette(ui);
         ui.set_max_width(390.0);
-        ui.label(RichText::new("LabTools").size(theme::T_TITLE).color(p.text));
+        ui.label(RichText::new("Severo").size(theme::T_TITLE).color(p.text));
         widgets::small(ui, VERSION, p.muted);
         ui.add_space(10.0);
         widgets::small(ui, "A local-first bench companion for molecular and cell biology labs. Notebook, protocols, cultures, reagents, freezer stocks and the calculations that come up every day — kept in one JSON file you own.", p.muted);
@@ -792,10 +793,10 @@ fn about_modal(ctx: &egui::Context) -> bool {
 }
 
 #[cfg(test)]
-impl LabTools {
+impl Severo {
     /// A window's app that applies its theme on the first frame.
     pub(crate) fn for_test(path: &Path, demo: bool) -> Self {
-        let mut app = Self::open(path.to_path_buf(), demo);
+        let mut app = Self::open(path.to_path_buf(), None, demo);
         app.applied_theme = match app.session.lab.settings.theme {
             ThemeChoice::Light => ThemeChoice::Dark,
             _ => ThemeChoice::Light,

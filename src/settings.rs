@@ -102,7 +102,7 @@ pub fn show(
             if ui.button("Keyboard shortcuts").clicked() {
                 st.dialog = Some(AppDialog::Shortcuts);
             }
-            if ui.button("About LabTools").clicked() {
+            if ui.button("About Severo").clicked() {
                 st.dialog = Some(AppDialog::About);
             }
             widgets::caption(ui, crate::app::VERSION);
