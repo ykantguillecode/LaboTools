@@ -3,9 +3,54 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use egui::{Key, KeyboardShortcut, Modifiers};
+
 use crate::calculators::CalcState;
 use crate::lab::Id;
 use crate::{culture, inventory, notebook, plates, protocols, stocks, timers};
+
+/// The name of egui's `COMMAND` modifier on this platform.
+pub const MOD: &str = if cfg!(target_os = "macos") {
+    "Cmd"
+} else {
+    "Ctrl"
+};
+
+/// A key pressed with [`MOD`].
+#[derive(Clone, Copy)]
+pub struct Shortcut {
+    key: Key,
+    text: &'static str,
+}
+
+impl Shortcut {
+    pub const NEW_ENTRY: Self = Self {
+        key: Key::N,
+        text: "N",
+    };
+    pub const SAVE: Self = Self {
+        key: Key::S,
+        text: "S",
+    };
+    pub const SIDEBAR: Self = Self {
+        key: Key::B,
+        text: "B",
+    };
+    pub const PREFERENCES: Self = Self {
+        key: Key::Comma,
+        text: ",",
+    };
+
+    /// Consumes the key press, so that no widget sees it too.
+    pub fn pressed(self, ui: &egui::Ui) -> bool {
+        let shortcut = KeyboardShortcut::new(Modifiers::COMMAND, self.key);
+        ui.input_mut(|i| i.consume_shortcut(&shortcut))
+    }
+
+    pub fn hint(self) -> String {
+        format!("{MOD}+{}", self.text)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
@@ -23,19 +68,47 @@ pub enum View {
 }
 
 impl View {
-    /// Sidebar order, which Ctrl+1…9 follows.
-    pub const ALL: [Self; 10] = [
-        Self::Overview,
-        Self::Notebook,
-        Self::Protocols,
-        Self::Plates,
-        Self::Culture,
-        Self::Stocks,
-        Self::Inventory,
-        Self::Timers,
-        Self::Calculators,
-        Self::Settings,
+    /// The sidebar's groups, in order. Settings sits apart, at the bottom.
+    pub const SECTIONS: [(&str, &[Self]); 3] = [
+        (
+            "Records",
+            &[
+                Self::Overview,
+                Self::Notebook,
+                Self::Protocols,
+                Self::Plates,
+            ],
+        ),
+        (
+            "Cells and materials",
+            &[Self::Culture, Self::Stocks, Self::Inventory],
+        ),
+        ("Bench", &[Self::Timers, Self::Calculators]),
     ];
+
+    /// Every screen, in sidebar order.
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::SECTIONS
+            .into_iter()
+            .flat_map(|(_, views)| views.iter().copied())
+            .chain([Self::Settings])
+    }
+
+    pub fn shortcut(self) -> Shortcut {
+        let (key, text) = match self {
+            Self::Overview => (Key::Num1, "1"),
+            Self::Notebook => (Key::Num2, "2"),
+            Self::Protocols => (Key::Num3, "3"),
+            Self::Plates => (Key::Num4, "4"),
+            Self::Culture => (Key::Num5, "5"),
+            Self::Stocks => (Key::Num6, "6"),
+            Self::Inventory => (Key::Num7, "7"),
+            Self::Timers => (Key::Num8, "8"),
+            Self::Calculators => (Key::Num9, "9"),
+            Self::Settings => return Shortcut::PREFERENCES,
+        };
+        Shortcut { key, text }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -53,20 +126,14 @@ impl View {
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|view| {
+        Self::all().find(|view| {
             view.label().eq_ignore_ascii_case(key)
                 || matches!(
                     (key, view),
                     ("dashboard", Self::Overview)
                         | ("notes", Self::Notebook)
-                        | ("protocols", Self::Protocols)
-                        | ("plates", Self::Plates)
                         | ("culture", Self::Culture)
-                        | ("inventory", Self::Inventory)
                         | ("stocks", Self::Stocks)
-                        | ("timers", Self::Timers)
-                        | ("calculators", Self::Calculators)
-                        | ("settings", Self::Settings)
                 )
         })
     }
@@ -98,9 +165,6 @@ pub struct UiState {
     pub inventory: inventory::State,
     pub timers: timers::State,
     pub calc: CalcState,
-    pub force_save: bool,
-    pub export_backup: bool,
-    pub clear_data: bool,
 }
 
 impl UiState {

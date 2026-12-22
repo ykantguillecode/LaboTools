@@ -1,28 +1,21 @@
 //! Application shell: top bar, menus, navigation, autosave, status line.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use chrono::{DateTime, Local};
-use egui::{Align, Layout, Margin, RichText, pos2, vec2};
+use chrono::Local;
+use egui::{Align, Layout, Margin, RichText, vec2};
 
 use crate::calculators::{self, CalcTab};
 use crate::format::format_time;
-use crate::lab::{Lab, ThemeChoice};
-use crate::storage;
+use crate::lab::ThemeChoice;
+use crate::session::{SaveStatus, Session};
+use crate::snapshot::Snapshot;
 use crate::theme::{self, Tone};
-use crate::ui_state::{AppDialog, UiState, View};
+use crate::ui_state::{AppDialog, MOD, Shortcut, UiState, View};
 use crate::widgets;
-use crate::{
-    culture, dashboard, demo, inventory, notebook, plates, protocols, settings, stocks, timers,
-};
-
-struct SaveState {
-    dirty: bool,
-    last_saved: Option<DateTime<Local>>,
-    error: Option<String>,
-    last_attempt: Option<Instant>,
-}
+use crate::window::{self, ResizeDrag};
+use crate::{culture, dashboard, inventory, notebook, plates, protocols, settings, stocks, timers};
 
 #[derive(Default)]
 pub struct Launch {
@@ -35,259 +28,62 @@ pub struct Launch {
 
 pub const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
-/// The name of egui's `COMMAND` modifier on this platform.
-macro_rules! cmd {
-    () => {
-        if cfg!(target_os = "macos") {
-            "Cmd"
-        } else {
-            "Ctrl"
-        }
-    };
-}
-
-pub const MOD: &str = cmd!();
-
-pub const MIN_WIDTH: f32 = 900.0;
-pub const MIN_HEIGHT: f32 = 620.0;
-const EDGE_BAND: f32 = 6.0;
-
-const DRAG_THRESHOLD: f32 = 2.0;
-
-/// The resize bands the app can drive: only the edges whose opposite side stays
-/// anchored. Pulling the top or left edge means moving the window origin, and the
-/// pointer position egui sees is window-relative — the window moving under the
-/// cursor cancels the drag out — so those edges get no band.
-fn bands(rect: egui::Rect) -> [(egui::ResizeDirection, egui::Rect); 3] {
-    use egui::ResizeDirection as Dir;
-    let (l, t, r, b) = (rect.left(), rect.top(), rect.right(), rect.bottom());
-    let band = EDGE_BAND;
-    [
-        (
-            Dir::East,
-            egui::Rect::from_min_max(pos2(r - band, t + band), pos2(r, b - band)),
-        ),
-        (
-            Dir::South,
-            egui::Rect::from_min_max(pos2(l + band, b - band), pos2(r - band, b)),
-        ),
-        (
-            Dir::SouthEast,
-            egui::Rect::from_min_max(pos2(r - band, b - band), pos2(r, b)),
-        ),
-    ]
-}
-
-/// The border line(s) an edge pulls: one for a side, two for a corner.
-fn edge_lines(
-    direction: egui::ResizeDirection,
-    rect: egui::Rect,
-) -> ([egui::Pos2; 2], Option<[egui::Pos2; 2]>) {
-    use egui::ResizeDirection as Dir;
-    let (l, t, r, b) = (rect.left(), rect.top(), rect.right(), rect.bottom());
-    let top = [pos2(l, t), pos2(r, t)];
-    let bottom = [pos2(l, b), pos2(r, b)];
-    let left = [pos2(l, t), pos2(l, b)];
-    let right = [pos2(r, t), pos2(r, b)];
-    match direction {
-        Dir::North => (top, None),
-        Dir::South => (bottom, None),
-        Dir::West => (left, None),
-        Dir::East => (right, None),
-        Dir::NorthWest => (top, Some(left)),
-        Dir::NorthEast => (top, Some(right)),
-        Dir::SouthWest => (bottom, Some(left)),
-        Dir::SouthEast => (bottom, Some(right)),
-    }
-}
-
-/// An undecorated window has nothing showing where it ends, and the resize bands
-/// are invisible. The border doubles as their affordance: it turns accent on the
-/// edge under the pointer.
-fn paint_border(ui: &egui::Ui, hot: Option<egui::ResizeDirection>) {
-    let p = theme::palette(ui);
-    let ctx = ui.ctx();
-    let rect = ctx.content_rect().shrink(0.5);
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::unique("window-border"),
-    ));
-    painter.rect_stroke(
-        rect,
-        egui::CornerRadius::ZERO,
-        // Between a separator and the muted text: a frame has to read as one.
-        egui::Stroke::new(1.0, p.muted.gamma_multiply(0.55)),
-        egui::StrokeKind::Inside,
-    );
-    let Some(direction) = hot else { return };
-    let (first, second) = edge_lines(direction, rect.shrink(1.0));
-    for segment in std::iter::once(first).chain(second) {
-        painter.line_segment(segment, egui::Stroke::new(2.0, p.accent));
-    }
-}
-
-fn resize_cursor(direction: egui::ResizeDirection) -> egui::CursorIcon {
-    use egui::CursorIcon as Icon;
-    use egui::ResizeDirection as Dir;
-    match direction {
-        Dir::North => Icon::ResizeNorth,
-        Dir::South => Icon::ResizeSouth,
-        Dir::East => Icon::ResizeEast,
-        Dir::West => Icon::ResizeWest,
-        Dir::NorthEast => Icon::ResizeNorthEast,
-        Dir::NorthWest => Icon::ResizeNorthWest,
-        Dir::SouthEast => Icon::ResizeSouthEast,
-        Dir::SouthWest => Icon::ResizeSouthWest,
-    }
-}
-
-#[derive(Clone, Copy)]
-struct ResizeDrag {
-    direction: egui::ResizeDirection,
-    pointer: egui::Pos2,
-    size: egui::Vec2,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WindowButton {
-    Minimize,
-    Maximize,
-    Close,
-}
-
-impl WindowButton {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Minimize => "Minimize window",
-            Self::Maximize => "Maximize window",
-            Self::Close => "Close window",
-        }
-    }
-}
-
 pub struct LabTools {
-    pub lab: Lab,
+    pub session: Session,
     pub state: UiState,
-    path: PathBuf,
-    save: SaveState,
     applied_theme: ThemeChoice,
     last_title: String,
-    read_only: bool,
-    /// Lock on the data file, released when the app is dropped.
-    _lock: Option<std::fs::File>,
-    /// Why the data file could not be loaded. While set, nothing is written to it.
-    load_error: Option<String>,
     /// Closing was stopped because the last changes could not be saved.
     close_blocked: bool,
     quit_unsaved: bool,
-    snapshot: Option<(PathBuf, u32)>,
-    frames: u32,
+    snapshot: Option<Snapshot>,
     resize: Option<ResizeDrag>,
 }
 
 impl LabTools {
     pub fn new(cc: &eframe::CreationContext<'_>, launch: Launch) -> Self {
-        let mut app = Self::open(storage::data_path(), launch.demo);
+        let mut app = Self::open(crate::session::data_path(), launch.demo);
         if let Some(theme) = launch.theme {
-            app.lab.settings.theme = theme;
+            app.session.lab.settings.theme = theme;
         }
         if let Some(view) = launch.view.as_deref().and_then(View::from_key) {
             app.state.view = view;
         }
-        theme::apply(&cc.egui_ctx, app.lab.settings.theme);
-        app.applied_theme = app.lab.settings.theme;
-        app.snapshot = launch.snapshot.map(|path| (path, 3));
+        theme::apply(&cc.egui_ctx, app.session.lab.settings.theme);
+        app.applied_theme = app.session.lab.settings.theme;
+        app.snapshot = launch.snapshot.map(Snapshot::new);
         app
     }
 
-    /// Loads the lab at `path`, or the example lab when `demo` is set. A file
-    /// that cannot be loaded leaves the app unable to write to it.
     fn open(path: PathBuf, demo: bool) -> Self {
-        // Taken before loading, so the file read is the file we own.
-        let (lock, locked) = match (!demo).then(|| storage::lock(&path)) {
-            Some(Ok(lock)) => (lock, None),
-            Some(Err(err)) => (None, Some(err)),
-            None => (None, None),
-        };
-        let (lab, load_error) = if demo {
-            (demo::lab(), None)
-        } else {
-            match storage::load(&path) {
-                Ok(lab) => (lab, None),
-                Err(err) => (Lab::default(), Some(err)),
-            }
-        };
-        let load_error = load_error.or(locked);
-        let applied_theme = lab.settings.theme;
+        let session = Session::open(path, demo);
+        let applied_theme = session.lab.settings.theme;
         Self {
-            lab,
+            session,
             state: UiState::default(),
-            path,
-            save: SaveState {
-                dirty: false,
-                last_saved: None,
-                error: None,
-                last_attempt: None,
-            },
             applied_theme,
             last_title: String::new(),
-            read_only: demo || load_error.is_some(),
-            _lock: lock,
-            load_error,
             close_blocked: false,
             quit_unsaved: false,
             snapshot: None,
-            frames: 0,
             resize: None,
         }
     }
 
-    fn not_written(&self) -> &'static str {
-        if self.load_error.is_some() {
-            "Not saved: saving is off, see the message at the top"
-        } else {
-            "Example lab is not written to disk"
-        }
-    }
-
     fn save_now(&mut self) {
-        self.persist();
-        if self.read_only {
-            self.state.notify(self.not_written());
-        } else if let Some(err) = &self.save.error {
-            self.state.notify(err.clone());
-        } else {
-            self.state.notify("Saved");
-        }
-    }
-
-    fn persist(&mut self) {
-        if self.read_only {
-            return;
-        }
-        match storage::save(&self.lab, &self.path) {
-            Ok(()) => {
-                self.save.dirty = false;
-                self.save.last_saved = Some(Local::now());
-                self.save.error = None;
-            }
-            Err(err) => {
-                self.save.error = Some(err);
-                self.save.dirty = true;
-            }
-        }
-        self.save.last_attempt = Some(Instant::now());
+        let message = self.session.save_now();
+        self.state.notify(message);
     }
 
     fn ensure_theme(&mut self, ctx: &egui::Context) {
-        if self.lab.settings.theme != self.applied_theme {
-            theme::apply(ctx, self.lab.settings.theme);
-            self.applied_theme = self.lab.settings.theme;
+        if self.session.lab.settings.theme != self.applied_theme {
+            theme::apply(ctx, self.session.lab.settings.theme);
+            self.applied_theme = self.session.lab.settings.theme;
         }
     }
 
     fn ensure_title(&mut self, ctx: &egui::Context) {
-        let title = format!("LabTools — {}", self.lab.display_name());
+        let title = format!("LabTools — {}", self.session.lab.display_name());
         if title != self.last_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.last_title = title;
@@ -300,134 +96,66 @@ impl LabTools {
     }
 
     fn start_timer(&mut self, label: &str, secs: u32) {
-        timers::start(&mut self.lab, label, secs, Local::now());
+        timers::start(&mut self.session.lab, label, secs, Local::now());
         self.state.view = View::Timers;
-        self.save.dirty = true;
+        self.session.dirty = true;
     }
 
-    /// Backs up the current lab before it is replaced. `false` means the
-    /// replacement must not happen. A read-only lab has nothing on disk to lose.
-    fn backed_up(&mut self) -> bool {
-        if self.read_only {
-            return true;
-        }
-        match storage::backup(&self.lab, &self.path) {
-            Ok(_) => true,
-            Err(err) => {
-                self.state.notify(format!("Nothing was changed. {err}"));
-                false
+    /// Shows what a lab-replacing action did; the old selections go with the
+    /// old lab.
+    fn replaced(&mut self, outcome: Result<&'static str, String>) {
+        match outcome {
+            Ok(message) => {
+                self.state.clear_selection();
+                self.state.notify(message);
             }
-        }
-    }
-
-    fn replace_lab(&mut self, lab: Lab, message: &str) {
-        self.lab = lab;
-        self.state.clear_selection();
-        self.state.notify(message);
-        if !self.read_only {
-            self.save.dirty = true;
+            Err(err) => self.state.notify(err),
         }
     }
 
     fn load_example(&mut self) {
-        if !self.backed_up() {
-            return;
-        }
-        let mut lab = demo::lab();
-        lab.settings.theme = self.lab.settings.theme;
-        if !self.lab.name.trim().is_empty() {
-            lab.name = self.lab.name.clone();
-        }
-        self.replace_lab(lab, "Example lab loaded");
+        let outcome = self.session.load_example();
+        self.replaced(outcome);
     }
 
     fn clear_data(&mut self) {
-        if !self.backed_up() {
-            return;
-        }
-        let lab = Lab {
-            name: self.lab.name.clone(),
-            settings: self.lab.settings.clone(),
-            ..Lab::default()
-        };
-        self.replace_lab(lab, "Lab data cleared");
+        let outcome = self.session.clear();
+        self.replaced(outcome);
     }
 
-    fn restore(&mut self, backup: &std::path::Path) {
-        if self.read_only {
-            self.state.notify(self.not_written());
-            return;
-        }
-        // `load` reads a missing file as an empty lab, which must not happen here.
-        let loaded = if backup.is_file() {
-            storage::load(backup)
-        } else {
-            Err(format!("{} no longer exists", backup.display()))
-        };
-        match loaded {
-            Ok(lab) => {
-                if self.backed_up() {
-                    self.replace_lab(lab, "Backup restored");
-                    self.persist();
-                }
-            }
-            Err(err) => self.state.notify(err),
-        }
+    fn restore(&mut self, backup: &Path) {
+        let outcome = self.session.restore(backup);
+        self.replaced(outcome);
     }
 
     fn export_backup(&mut self) {
-        if self.read_only {
-            self.state.notify(self.not_written());
-            return;
-        }
-        match storage::backup(&self.lab, &self.path) {
-            Ok(path) => {
-                let shown = storage::short_path(&path);
-                self.state.notify(format!("Backup written to {shown}"));
-            }
-            Err(err) => self.state.notify(err),
-        }
+        let message = self.session.export_backup();
+        self.state.notify(message);
     }
 
     fn handle_shortcuts(&mut self, ui: &mut egui::Ui) {
-        use egui::{Key, KeyboardShortcut, Modifiers};
-
-        let new_entry = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
-        let save = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
-        let sidebar = KeyboardShortcut::new(Modifiers::COMMAND, Key::B);
-        let prefs = KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma);
-
-        if ui.input_mut(|i| i.consume_shortcut(&save)) {
+        if Shortcut::SAVE.pressed(ui) {
             self.save_now();
         }
-        if ui.input_mut(|i| i.consume_shortcut(&sidebar)) {
+        if Shortcut::SIDEBAR.pressed(ui) {
             self.state.sidebar_hidden = !self.state.sidebar_hidden;
         }
-        if ui.input_mut(|i| i.consume_shortcut(&prefs)) {
+        if Shortcut::PREFERENCES.pressed(ui) {
             self.state.view = View::Settings;
         }
-        if !self.state.modal_open() && ui.input_mut(|i| i.consume_shortcut(&new_entry)) {
-            notebook::create(&mut self.lab, &mut self.state, &mut self.save.dirty);
+        if !self.state.modal_open() && Shortcut::NEW_ENTRY.pressed(ui) {
+            notebook::create(
+                &mut self.session.lab,
+                &mut self.state,
+                &mut self.session.dirty,
+            );
         }
 
-        let keys = [
-            Key::Num1,
-            Key::Num2,
-            Key::Num3,
-            Key::Num4,
-            Key::Num5,
-            Key::Num6,
-            Key::Num7,
-            Key::Num8,
-            Key::Num9,
-        ];
-        // Settings, last in `View::ALL`, is reached with Ctrl+comma.
         if !self.state.modal_open() {
-            for (index, key) in keys.into_iter().enumerate() {
-                if ui.input_mut(|i| {
-                    i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, key))
-                }) {
-                    self.state.view = View::ALL[index];
+            // Settings has its own shortcut, above, which works over dialogs.
+            for view in View::all().filter(|v| *v != View::Settings) {
+                if view.shortcut().pressed(ui) {
+                    self.state.view = view;
                 }
             }
         }
@@ -447,20 +175,7 @@ impl LabTools {
                     .inner_margin(Margin::symmetric(12, 0)),
             )
             .show(ui, |ui| {
-                let bar = ui.max_rect();
-                let drag = ui.interact(
-                    bar,
-                    egui::Id::unique("titlebar-drag"),
-                    egui::Sense::click_and_drag(),
-                );
-                if drag.drag_started_by(egui::PointerButton::Primary) {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                }
-                if drag.double_clicked_by(egui::PointerButton::Primary) {
-                    let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                }
+                window::drag_bar(ui);
 
                 ui.horizontal_centered(|ui| {
                     let (mark, _) = ui.allocate_exact_size(vec2(12.0, 12.0), egui::Sense::hover());
@@ -478,7 +193,7 @@ impl LabTools {
                     ui.label(RichText::new("·").color(p.line));
                     let lab = widgets::elide(
                         ui,
-                        self.lab.display_name(),
+                        self.session.lab.display_name(),
                         &egui::FontId::proportional(theme::T_LABEL),
                         160.0,
                     );
@@ -490,19 +205,7 @@ impl LabTools {
                     });
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if self.window_button(ui, WindowButton::Close) {
-                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                        if self.window_button(ui, WindowButton::Maximize) {
-                            let maximized =
-                                ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-                            ui.ctx()
-                                .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                        }
-                        if self.window_button(ui, WindowButton::Minimize) {
-                            ui.ctx()
-                                .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                        }
+                        window::buttons(ui);
                         ui.add_space(theme::SP_MD);
                         self.save_indicator(ui);
                     });
@@ -510,160 +213,24 @@ impl LabTools {
             });
     }
 
-    /// The window is undecorated, so these bands are its only resize handles. See
-    /// [`bands`] for why only the right and bottom edges have one.
     fn resize_edges(&mut self, ui: &mut egui::Ui) {
-        use egui::ResizeDirection as Dir;
-        let ctx = ui.ctx().clone();
-        if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
-            self.resize = None;
-            return;
-        }
-        let pointer = ctx.input(|i| i.pointer.interact_pos());
-
-        if let Some(drag) = self.resize {
-            let cancelled = !ctx.input(|i| i.pointer.primary_down())
-                || ctx.input(|i| i.key_pressed(egui::Key::Escape))
-                || ctx.input(|i| i.viewport().focused == Some(false));
-            if cancelled {
-                self.resize = None;
-                return;
-            }
-            let Some(now) = pointer else { return };
-            ctx.set_cursor_icon(resize_cursor(drag.direction));
-            ctx.request_repaint();
-            paint_border(ui, Some(drag.direction));
-
-            // The drag is absolute against the press point, so a frame the window
-            // layer drops cannot make the edge drift away from the pointer.
-            let delta = now - drag.pointer;
-            if delta.length() < DRAG_THRESHOLD {
-                return;
-            }
-            let mut size = drag.size;
-            if matches!(drag.direction, Dir::East | Dir::SouthEast) {
-                size.x = (drag.size.x + delta.x).max(MIN_WIDTH);
-            }
-            if matches!(drag.direction, Dir::South | Dir::SouthEast) {
-                size.y = (drag.size.y + delta.y).max(MIN_HEIGHT);
-            }
-            if (size - drag.size).length() > 0.25 {
-                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
-            }
-            return;
-        }
-
-        let content = ctx.content_rect();
-        let mut hot = None;
-        for (index, (direction, rect)) in bands(content).into_iter().enumerate() {
-            let response = ui.interact(
-                rect,
-                egui::Id::unique(("resize-edge", index)),
-                egui::Sense::drag(),
-            );
-            if response.hovered() {
-                ctx.set_cursor_icon(resize_cursor(direction));
-                hot = Some(direction);
-            }
-            if response.hovered() && ctx.input(|i| i.pointer.primary_pressed()) {
-                self.resize = Some(ResizeDrag {
-                    direction,
-                    pointer: ctx
-                        .input(|i| i.pointer.press_origin())
-                        .unwrap_or_else(|| rect.center()),
-                    size: content.size(),
-                });
-                ctx.request_repaint();
-            }
-        }
-
-        // The top strip is the title bar, so the left edge is the only one that
-        // leaves a press with nothing to do.
-        let west = egui::Rect::from_min_max(
-            pos2(content.left(), content.top() + EDGE_BAND),
-            pos2(content.left() + EDGE_BAND, content.bottom() - EDGE_BAND),
-        );
-        if pointer.is_some_and(|pos| west.contains(pos))
-            && ctx.input(|i| i.pointer.primary_pressed())
-        {
+        if window::resize_edges(ui, &mut self.resize) {
             self.state
                 .notify("The left edge can't resize this window — drag the right or bottom edge.");
         }
-        paint_border(ui, hot);
-    }
-
-    fn window_button(&self, ui: &mut egui::Ui, kind: WindowButton) -> bool {
-        let p = theme::palette(ui);
-        let (rect, response) = ui.allocate_exact_size(vec2(36.0, 26.0), egui::Sense::click());
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-        let close = kind == WindowButton::Close;
-        let color = if response.hovered() {
-            if close { p.bad } else { p.text }
-        } else {
-            p.muted
-        };
-        if response.hovered() {
-            let fill = if close { p.bad_soft } else { p.hover };
-            ui.painter()
-                .rect_filled(rect, egui::CornerRadius::same(4), fill);
-        }
-        let c = rect.center();
-        let stroke = egui::Stroke::new(1.2, color);
-        match kind {
-            WindowButton::Minimize => {
-                ui.painter()
-                    .line_segment([c + vec2(-4.0, 0.0), c + vec2(4.0, 0.0)], stroke);
-            }
-            WindowButton::Maximize if maximized => {
-                ui.painter().rect_stroke(
-                    egui::Rect::from_center_size(c + vec2(1.5, 1.5), vec2(7.0, 7.0)),
-                    egui::CornerRadius::same(1),
-                    stroke,
-                    egui::StrokeKind::Middle,
-                );
-                ui.painter().rect_stroke(
-                    egui::Rect::from_center_size(c - vec2(1.5, 1.5), vec2(7.0, 7.0)),
-                    egui::CornerRadius::same(1),
-                    stroke,
-                    egui::StrokeKind::Middle,
-                );
-            }
-            WindowButton::Maximize => {
-                ui.painter().rect_stroke(
-                    egui::Rect::from_center_size(c, vec2(9.0, 9.0)),
-                    egui::CornerRadius::same(1),
-                    stroke,
-                    egui::StrokeKind::Middle,
-                );
-            }
-            WindowButton::Close => {
-                ui.painter()
-                    .line_segment([c + vec2(-4.0, -4.0), c + vec2(4.0, 4.0)], stroke);
-                ui.painter()
-                    .line_segment([c + vec2(4.0, -4.0), c + vec2(-4.0, 4.0)], stroke);
-            }
-        }
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, kind.label()));
-        response.clicked()
     }
 
     /// The one place the save state shows. After a failure, clicking retries.
     fn save_indicator(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui);
-        let (text, tone) = if let Some(err) = &self.save.error {
-            let _ = err;
-            ("Save failed".to_owned(), Tone::Bad)
-        } else if self.load_error.is_some() {
-            ("Saving off".to_owned(), Tone::Bad)
-        } else if self.read_only {
-            ("Example data, not saved".to_owned(), Tone::Neutral)
-        } else if self.save.dirty {
-            ("Unsaved".to_owned(), Tone::Warn)
-        } else if let Some(saved) = self.save.last_saved {
-            (format!("Saved {}", format_time(saved)), Tone::Neutral)
-        } else {
-            ("Not saved yet".to_owned(), Tone::Neutral)
+        let status = self.session.status();
+        let (text, tone) = match status {
+            SaveStatus::Failed(_) => ("Save failed".to_owned(), Tone::Bad),
+            SaveStatus::Off => ("Saving off".to_owned(), Tone::Bad),
+            SaveStatus::Example => ("Example data, not saved".to_owned(), Tone::Neutral),
+            SaveStatus::Unsaved => ("Unsaved".to_owned(), Tone::Warn),
+            SaveStatus::Saved(at) => (format!("Saved {}", format_time(at)), Tone::Neutral),
+            SaveStatus::NotSaved => ("Not saved yet".to_owned(), Tone::Neutral),
         };
         // Painted at an exact width: the title bar lays out right-to-left, and a
         // nested layout there would take the window buttons' space.
@@ -673,7 +240,7 @@ impl LabTools {
             egui::FontId::proportional(theme::T_LABEL),
             color,
         );
-        let sense = if self.save.error.is_some() {
+        let sense = if matches!(status, SaveStatus::Failed(_)) {
             egui::Sense::click()
         } else {
             egui::Sense::hover()
@@ -687,7 +254,7 @@ impl LabTools {
             galley,
             color,
         );
-        if let Some(err) = &self.save.error {
+        if let SaveStatus::Failed(err) = status {
             let clicked = response
                 .on_hover_text(format!("{err}\nClick to try again."))
                 .clicked();
@@ -710,28 +277,48 @@ impl LabTools {
     fn menus(&mut self, ui: &mut egui::Ui) {
         ui.menu_button("File", |ui| {
             ui.set_min_width(210.0);
-            if Self::menu_item(ui, "New notebook entry", Some(&format!("{MOD}+N"))) {
-                notebook::create(&mut self.lab, &mut self.state, &mut self.save.dirty);
+            if Self::menu_item(ui, "New notebook entry", Some(&Shortcut::NEW_ENTRY.hint())) {
+                notebook::create(
+                    &mut self.session.lab,
+                    &mut self.state,
+                    &mut self.session.dirty,
+                );
                 ui.close();
             }
             if Self::menu_item(ui, "New protocol", None) {
-                protocols::create(&mut self.lab, &mut self.state, &mut self.save.dirty);
+                protocols::create(
+                    &mut self.session.lab,
+                    &mut self.state,
+                    &mut self.session.dirty,
+                );
                 ui.close();
             }
             if Self::menu_item(ui, "New plate", None) {
-                plates::create(&mut self.lab, &mut self.state, &mut self.save.dirty);
+                plates::create(
+                    &mut self.session.lab,
+                    &mut self.state,
+                    &mut self.session.dirty,
+                );
                 ui.close();
             }
             if Self::menu_item(ui, "New cell line", None) {
-                culture::create(&mut self.lab, &mut self.state, &mut self.save.dirty);
+                culture::create(
+                    &mut self.session.lab,
+                    &mut self.state,
+                    &mut self.session.dirty,
+                );
                 ui.close();
             }
             if Self::menu_item(ui, "New reagent", None) {
-                inventory::create(&mut self.lab, &mut self.state, &mut self.save.dirty);
+                inventory::create(
+                    &mut self.session.lab,
+                    &mut self.state,
+                    &mut self.session.dirty,
+                );
                 ui.close();
             }
             ui.separator();
-            if Self::menu_item(ui, "Save now", Some(&format!("{MOD}+S"))) {
+            if Self::menu_item(ui, "Save now", Some(&Shortcut::SAVE.hint())) {
                 self.save_now();
                 ui.close();
             }
@@ -747,17 +334,21 @@ impl LabTools {
 
         ui.menu_button("Edit", |ui| {
             ui.set_min_width(200.0);
-            if Self::menu_item(ui, "Preferences", Some(&format!("{MOD}+,"))) {
+            if Self::menu_item(ui, "Preferences", Some(&Shortcut::PREFERENCES.hint())) {
                 self.state.view = View::Settings;
                 ui.close();
             }
             ui.menu_button("Theme", |ui| {
                 for choice in ThemeChoice::ALL {
                     if ui
-                        .selectable_value(&mut self.lab.settings.theme, choice, choice.label())
+                        .selectable_value(
+                            &mut self.session.lab.settings.theme,
+                            choice,
+                            choice.label(),
+                        )
                         .changed()
                     {
-                        self.save.dirty = true;
+                        self.session.dirty = true;
                         ui.close();
                     }
                 }
@@ -771,14 +362,14 @@ impl LabTools {
 
         ui.menu_button("View", |ui| {
             ui.set_min_width(220.0);
-            for (index, view) in View::ALL.into_iter().enumerate() {
-                if Self::menu_item(ui, view.label(), Some(&shortcut_for(index))) {
+            for view in View::all() {
+                if Self::menu_item(ui, view.label(), Some(&view.shortcut().hint())) {
                     self.state.view = view;
                     ui.close();
                 }
             }
             ui.separator();
-            if Self::menu_item(ui, "Toggle sidebar", Some(&format!("{MOD}+B"))) {
+            if Self::menu_item(ui, "Toggle sidebar", Some(&Shortcut::SIDEBAR.hint())) {
                 self.state.sidebar_hidden = !self.state.sidebar_hidden;
                 ui.close();
             }
@@ -831,9 +422,10 @@ impl LabTools {
 
     fn nav(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui);
-        let needs_passage = self.lab.needs_passage();
-        let low = self.lab.low_stock();
+        let needs_passage = self.session.lab.needs_passage();
+        let low = self.session.lab.low_stock();
         let timers_done = self
+            .session
             .lab
             .timers
             .iter()
@@ -855,33 +447,16 @@ impl LabTools {
             )
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = theme::SP_XS / 2.0;
-                let sections: [(&str, &[View]); 3] = [
-                    (
-                        "Records",
-                        &[
-                            View::Overview,
-                            View::Notebook,
-                            View::Protocols,
-                            View::Plates,
-                        ],
-                    ),
-                    (
-                        "Cells and materials",
-                        &[View::Culture, View::Stocks, View::Inventory],
-                    ),
-                    ("Bench", &[View::Timers, View::Calculators]),
-                ];
                 let mut chosen = None;
                 let mut item = |ui: &mut egui::Ui, view: View, alerts: usize| {
-                    let index = View::ALL.iter().position(|v| *v == view).unwrap_or(0);
                     if widgets::nav_item(ui, view.label(), alerts, self.state.view == view)
-                        .on_hover_text(shortcut_for(index))
+                        .on_hover_text(view.shortcut().hint())
                         .clicked()
                     {
                         chosen = Some(view);
                     }
                 };
-                for (title, views) in sections {
+                for (title, views) in View::SECTIONS {
                     ui.add_space(theme::SP_MD);
                     widgets::caption(ui, title);
                     for &view in views {
@@ -929,7 +504,9 @@ impl LabTools {
     }
 
     fn load_error_banner(&self, ui: &mut egui::Ui) {
-        let Some(err) = &self.load_error else { return };
+        let Some(err) = self.session.load_error() else {
+            return;
+        };
         let p = theme::palette(ui);
         egui::Panel::top("load-error")
             .frame(
@@ -943,38 +520,31 @@ impl LabTools {
             });
     }
 
-    fn central(&mut self, ui: &mut egui::Ui) {
+    /// What the settings screen asked for, if it was the one shown.
+    fn central(&mut self, ui: &mut egui::Ui) -> Option<settings::Request> {
         let p = theme::palette(ui);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(p.bg))
             .show(ui, |ui| {
-                let mut dirty = self.save.dirty;
-                match self.state.view {
-                    View::Overview => {
-                        dashboard::show(ui, &mut self.lab, &mut self.state, &mut dirty)
-                    }
-                    View::Notebook => {
-                        notebook::show(ui, &mut self.lab, &mut self.state, &mut dirty)
-                    }
-                    View::Protocols => {
-                        protocols::show(ui, &mut self.lab, &mut self.state, &mut dirty)
-                    }
-                    View::Plates => plates::show(ui, &mut self.lab, &mut self.state, &mut dirty),
-                    View::Culture => culture::show(ui, &mut self.lab, &mut self.state, &mut dirty),
-                    View::Inventory => {
-                        inventory::show(ui, &mut self.lab, &mut self.state, &mut dirty)
-                    }
-                    View::Stocks => stocks::show(ui, &mut self.lab, &mut self.state, &mut dirty),
-                    View::Timers => timers::show(ui, &mut self.lab, &mut self.state, &mut dirty),
-                    View::Calculators => {
-                        calculators::show(ui, &mut self.lab, &mut self.state, &mut dirty)
-                    }
-                    View::Settings => {
-                        settings::show(ui, &mut self.lab, &mut self.state, &mut dirty, &self.path)
-                    }
+                let st = &mut self.state;
+                let path = self.session.path().to_path_buf();
+                let lab = &mut self.session.lab;
+                let dirty = &mut self.session.dirty;
+                match st.view {
+                    View::Overview => dashboard::show(ui, lab, st, dirty),
+                    View::Notebook => notebook::show(ui, lab, st, dirty),
+                    View::Protocols => protocols::show(ui, lab, st, dirty),
+                    View::Plates => plates::show(ui, lab, st, dirty),
+                    View::Culture => culture::show(ui, lab, st, dirty),
+                    View::Inventory => inventory::show(ui, lab, st, dirty),
+                    View::Stocks => stocks::show(ui, lab, st, dirty),
+                    View::Timers => timers::show(ui, lab, st, dirty),
+                    View::Calculators => calculators::show(ui, lab, st, dirty),
+                    View::Settings => return settings::show(ui, lab, st, dirty, &path),
                 }
-                self.save.dirty = dirty;
-            });
+                None
+            })
+            .inner
     }
 
     fn modals(&mut self, ctx: &egui::Context) {
@@ -1010,6 +580,20 @@ impl LabTools {
                     self.state.dialog = None;
                 }
             }
+            Some(AppDialog::ClearData) => {
+                if let Some(confirmed) = widgets::confirm(
+                    ctx,
+                    "reset-lab",
+                    "Clear all lab data?",
+                    "Every notebook entry, protocol, culture, reagent, stock and timer will be removed from this lab file. A backup is written first.",
+                    "Clear all data",
+                ) {
+                    if confirmed {
+                        self.clear_data();
+                    }
+                    self.state.dialog = None;
+                }
+            }
             _ => {}
         }
         if self.close_blocked {
@@ -1035,13 +619,13 @@ impl LabTools {
                     .color(p.text),
             );
             ui.add_space(4.0);
-            let err = self.save.error.as_deref().unwrap_or_default();
+            let err = self.session.error().unwrap_or_default();
             widgets::small(ui, err, p.muted);
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 if widgets::primary_button(ui, "Try again").clicked() {
-                    self.persist();
-                    if !self.save.dirty {
+                    self.session.persist();
+                    if !self.session.dirty {
                         self.close_blocked = false;
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }
@@ -1058,77 +642,22 @@ impl LabTools {
         }
     }
 
-    fn handle_pending(&mut self) {
-        if self.state.force_save {
-            self.state.force_save = false;
-            self.save_now();
-        }
-        if self.state.export_backup {
-            self.state.export_backup = false;
-            self.export_backup();
-        }
-        if self.state.clear_data {
-            self.state.clear_data = false;
-            self.clear_data();
-        }
-    }
-
     fn tick_timers(&mut self) {
         let now = Local::now();
         let mut changed = false;
-        for timer in &mut self.lab.timers {
+        for timer in &mut self.session.lab.timers {
             changed |= timer.tick(now);
         }
         if changed {
             self.state.notify("A timer finished");
-            self.save.dirty = true;
+            self.session.dirty = true;
         }
     }
 
     fn autosave(&mut self, ctx: &egui::Context) {
-        if !self.save.dirty || self.read_only {
-            return;
+        if let Some(wait) = self.session.autosave() {
+            ctx.request_repaint_after(wait);
         }
-        let due = self
-            .save
-            .last_attempt
-            .is_none_or(|at| at.elapsed().as_millis() > 900);
-        if due {
-            self.persist();
-        } else {
-            ctx.request_repaint_after(std::time::Duration::from_millis(900));
-        }
-    }
-
-    fn handle_snapshot(&mut self, ctx: &egui::Context) {
-        let Some((path, target_frame)) = self.snapshot.clone() else {
-            return;
-        };
-        if self.frames < target_frame {
-            self.frames += 1;
-            ctx.request_repaint();
-            return;
-        }
-        self.snapshot = None;
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let close_ctx = ctx.clone();
-        let saved = path.clone();
-        ctx.request_screenshot(move |image| {
-            let [width, height] = image.size;
-            match image::save_buffer(
-                &saved,
-                image.as_raw(),
-                width as u32,
-                height as u32,
-                image::ExtendedColorType::Rgba8,
-            ) {
-                Ok(()) => eprintln!("snapshot written: {}", saved.display()),
-                Err(err) => eprintln!("snapshot failed: {err}"),
-            }
-            close_ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        });
     }
 }
 
@@ -1145,25 +674,29 @@ impl LabTools {
         if !self.state.sidebar_hidden {
             self.nav(ui);
         }
-        self.central(ui);
+        let request = self.central(ui);
         self.resize_edges(ui);
         self.toast(ui.ctx());
         self.modals(ui.ctx());
 
         if ui.ctx().input(|i| i.viewport().close_requested())
-            && self.save.dirty
-            && !self.read_only
+            && self.session.dirty
+            && self.session.writable()
             && !self.quit_unsaved
         {
-            self.persist();
-            if self.save.dirty {
+            self.session.persist();
+            if self.session.dirty {
                 self.close_blocked = true;
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
         }
 
-        self.handle_pending();
+        match request {
+            Some(settings::Request::Save) => self.save_now(),
+            Some(settings::Request::ExportBackup) => self.export_backup(),
+            None => {}
+        }
         self.autosave(ui.ctx());
 
         if self.state.toast.is_some() {
@@ -1176,22 +709,13 @@ impl LabTools {
             }
         }
 
-        self.handle_snapshot(ui.ctx());
+        Snapshot::step(&mut self.snapshot, ui.ctx());
     }
 }
 
 impl eframe::App for LabTools {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.ui_root(ui);
-    }
-}
-
-/// The keys that open `View::ALL[index]`.
-fn shortcut_for(index: usize) -> String {
-    if index < 9 {
-        format!("{MOD}+{}", index + 1)
-    } else {
-        format!("{MOD}+,")
     }
 }
 
@@ -1212,10 +736,10 @@ fn shortcuts_modal(ctx: &egui::Context) -> bool {
             .spacing(vec2(28.0, 7.0))
             .show(ui, |ui| {
                 let rows: [(&str, &str); 10] = [
-                    ("New notebook entry", &format!("{MOD}+N")),
-                    ("Save now", &format!("{MOD}+S")),
-                    ("Preferences", &format!("{MOD}+,")),
-                    ("Toggle sidebar", &format!("{MOD}+B")),
+                    ("New notebook entry", &Shortcut::NEW_ENTRY.hint()),
+                    ("Save now", &Shortcut::SAVE.hint()),
+                    ("Preferences", &Shortcut::PREFERENCES.hint()),
+                    ("Toggle sidebar", &Shortcut::SIDEBAR.hint()),
                     ("Jump to a section", &format!("{MOD}+1…9")),
                     ("Plate map: move / extend", "Arrows / Shift+arrows"),
                     (
@@ -1271,6 +795,9 @@ fn about_modal(ctx: &egui::Context) -> bool {
 mod session {
     use super::*;
     use crate::demo;
+    use crate::lab::Lab;
+    use crate::storage;
+    use crate::window::{MIN_HEIGHT, MIN_WIDTH};
     use egui::accesskit::Role;
     use egui::{Key, Modifiers, vec2};
     use egui_kittest::Harness;
@@ -1291,14 +818,18 @@ mod session {
         let path = scratch("two-windows");
         let mut first = app_at(&path);
         let mut second = app_at(&path);
-        assert!(!first.read_only && second.read_only);
-        notebook::create(&mut first.lab, &mut first.state, &mut first.save.dirty);
-        first.persist();
-        second.persist();
-        assert_eq!(storage::load(&path).unwrap().notebook.len(), 1);
+        assert!(first.session.writable() && !second.session.writable());
+        notebook::create(
+            &mut first.session.lab,
+            &mut first.state,
+            &mut first.session.dirty,
+        );
+        first.session.persist();
+        second.session.persist();
+        assert_eq!(storage::load(&path).unwrap().unwrap().notebook.len(), 1);
         drop(first);
         drop(second);
-        assert!(!app_at(&path).read_only);
+        assert!(app_at(&path).session.writable());
     }
 
     #[test]
@@ -1313,7 +844,7 @@ mod session {
     fn app_at(path: &std::path::Path) -> LabTools {
         let mut app = LabTools::open(path.to_path_buf(), false);
         // Force one theme application on the first frame.
-        app.applied_theme = match app.lab.settings.theme {
+        app.applied_theme = match app.session.lab.settings.theme {
             ThemeChoice::Light => ThemeChoice::Dark,
             _ => ThemeChoice::Light,
         };
@@ -1404,7 +935,7 @@ mod session {
         let mut h = open(path.clone());
 
         // --- An empty lab offers the setup path. ---
-        assert_eq!(h.state().lab.notebook.len(), 0);
+        assert_eq!(h.state().session.lab.notebook.len(), 0);
         assert!(
             exists(&h, "Set up the bench"),
             "empty overview should offer setup"
@@ -1414,10 +945,14 @@ mod session {
         keys(&mut h, Key::Num2);
         assert_eq!(h.state().state.view, View::Notebook);
         click(&mut h, "Write the first entry", 0);
-        assert_eq!(h.state().lab.notebook.len(), 1, "entry should be created");
+        assert_eq!(
+            h.state().session.lab.notebook.len(),
+            1,
+            "entry should be created"
+        );
 
         type_into(&mut h, 1, "Passage check — HeLa");
-        let title = h.state().lab.notebook[0].title.clone();
+        let title = h.state().session.lab.notebook[0].title.clone();
         assert_eq!(
             title, "Passage check — HeLa",
             "title should take typed text"
@@ -1429,7 +964,7 @@ mod session {
             body_index,
             "Split 1:4 into T75. 70% confluent, no contamination.",
         );
-        let body = h.state().lab.notebook[0].body.clone();
+        let body = h.state().session.lab.notebook[0].body.clone();
         assert!(
             body.contains("T75"),
             "body should keep typed text, got {body:?}"
@@ -1438,19 +973,26 @@ mod session {
         // --- Write and run a protocol. ---
         keys(&mut h, Key::Num3);
         click(&mut h, "Write a protocol", 0);
-        assert_eq!(h.state().lab.protocols.len(), 1);
+        assert_eq!(h.state().session.lab.protocols.len(), 1);
         type_into(&mut h, 1, "Heat-shock transformation");
-        assert_eq!(h.state().lab.protocols[0].name, "Heat-shock transformation");
+        assert_eq!(
+            h.state().session.lab.protocols[0].name,
+            "Heat-shock transformation"
+        );
 
         click(&mut h, "Add step", 0);
-        assert_eq!(h.state().lab.protocols[0].steps.len(), 2, "second step");
+        assert_eq!(
+            h.state().session.lab.protocols[0].steps.len(),
+            2,
+            "second step"
+        );
         click(&mut h, "Start protocol", 0);
         assert!(
-            h.state().lab.protocols[0].run.is_some(),
+            h.state().session.lab.protocols[0].run.is_some(),
             "protocol run should start"
         );
         click(&mut h, "Next step", 0);
-        let run = h.state().lab.protocols[0]
+        let run = h.state().session.lab.protocols[0]
             .run
             .clone()
             .expect("run continues");
@@ -1461,34 +1003,38 @@ mod session {
         click(&mut h, "New timer", 0);
         type_into(&mut h, 0, "Blocking — 5% milk");
         click(&mut h, "Start timer", 0);
-        assert_eq!(h.state().lab.timers.len(), 1, "timer should exist");
-        assert!(h.state().lab.timers[0].is_running(), "timer should run");
-        assert_eq!(h.state().lab.timers[0].label, "Blocking — 5% milk");
-        let before_restart = h.state().lab.timers[0].remaining_secs(Local::now());
+        assert_eq!(h.state().session.lab.timers.len(), 1, "timer should exist");
+        assert!(
+            h.state().session.lab.timers[0].is_running(),
+            "timer should run"
+        );
+        assert_eq!(h.state().session.lab.timers[0].label, "Blocking — 5% milk");
+        let before_restart = h.state().session.lab.timers[0].remaining_secs(Local::now());
         assert!(before_restart > 200, "5 min timer, got {before_restart}s");
 
         // --- Record a passage. ---
         keys(&mut h, Key::Num5);
         click(&mut h, "Add a cell line", 0);
-        assert_eq!(h.state().lab.cultures.len(), 1);
+        assert_eq!(h.state().session.lab.cultures.len(), 1);
         type_into(&mut h, 1, "HeLa");
-        assert_eq!(h.state().lab.cultures[0].line, "HeLa");
+        assert_eq!(h.state().session.lab.cultures[0].line, "HeLa");
 
         click(&mut h, "Record passage", 0);
         assert!(exists(&h, "Record a passage"), "passage dialog should open");
         click(&mut h, "Record passage", 1);
         assert_eq!(
-            h.state().lab.cultures[0].passage,
+            h.state().session.lab.cultures[0].passage,
             1,
             "passage number should advance"
         );
         assert_eq!(
-            h.state().lab.notebook.len(),
+            h.state().session.lab.notebook.len(),
             2,
             "passage should file a note"
         );
         assert!(
             h.state()
+                .session
                 .lab
                 .notebook
                 .iter()
@@ -1498,13 +1044,13 @@ mod session {
 
         // --- Let autosave write, then quit. ---
         settle(&mut h);
-        assert!(!h.state().save.dirty, "autosave should have flushed");
+        assert!(!h.state().session.dirty, "autosave should have flushed");
         assert!(path.exists(), "data file should be on disk");
         drop(h);
 
         // --- Reopen the file as the app would. ---
         let mut h = open(path.clone());
-        let lab = &h.state().lab;
+        let lab = &h.state().session.lab;
         assert_eq!(lab.notebook.len(), 2, "entries reload");
         assert_eq!(
             lab.notebook[0].title, "Passage check — HeLa",
@@ -1535,7 +1081,7 @@ mod session {
         // --- It keeps counting while the app sits open. ---
         std::thread::sleep(Duration::from_millis(3200));
         h.run_steps(2);
-        let after_wait = h.state().lab.timers[0].remaining_secs(Local::now());
+        let after_wait = h.state().session.lab.timers[0].remaining_secs(Local::now());
         assert!(
             after_wait <= after_restart - 2,
             "timer should tick down while open: {after_restart} -> {after_wait}"
@@ -1545,7 +1091,7 @@ mod session {
         keys(&mut h, Key::Num3);
         click(&mut h, "Finish protocol", 0);
         assert!(
-            h.state().lab.protocols[0].run.is_none(),
+            h.state().session.lab.protocols[0].run.is_none(),
             "finishing the last step should close the run"
         );
     }
@@ -1569,11 +1115,11 @@ mod session {
         let mut h = open(path);
         keys(&mut h, Key::Num8);
         assert!(
-            h.state().lab.timers[0].done,
+            h.state().session.lab.timers[0].done,
             "expired timer should be marked done"
         );
         assert!(
-            !h.state().lab.timers[0].is_running(),
+            !h.state().session.lab.timers[0].is_running(),
             "an expired timer should not still be running"
         );
         assert!(exists(&h, "Finished"), "timer should read as finished");
@@ -1637,16 +1183,6 @@ mod session {
             (resized - narrow).abs() < 2.0,
             "a resized window and a window opened at that size should match: {resized} vs {narrow}"
         );
-    }
-
-    #[test]
-    fn a_corner_border_highlights_both_sides() {
-        use egui::ResizeDirection as Dir;
-        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), vec2(100.0, 60.0));
-        assert_eq!(edge_lines(Dir::South, rect).1, None);
-        let (first, second) = edge_lines(Dir::SouthEast, rect);
-        assert_eq!(first, [rect.left_bottom(), rect.right_bottom()]);
-        assert_eq!(second, Some([rect.right_top(), rect.right_bottom()]));
     }
 
     #[test]
@@ -1768,11 +1304,16 @@ mod session {
         std::fs::write(&path, text).unwrap();
         let mut h = open(path.clone());
         keys(&mut h, Key::N);
-        assert_eq!(h.state().lab.notebook.len(), 1);
+        assert_eq!(h.state().session.lab.notebook.len(), 1);
         settle(&mut h);
         keys(&mut h, Key::S);
         assert_eq!(std::fs::read(&path).unwrap(), text.as_bytes());
-        let error = h.state().load_error.clone().expect("load error is kept");
+        let error = h
+            .state()
+            .session
+            .load_error()
+            .expect("load error is kept")
+            .to_owned();
         assert!(exists(&h, &error), "the error should stay on screen");
         error
     }
@@ -1797,8 +1338,8 @@ mod session {
             let path = scratch(tag);
             std::fs::write(&path, text).unwrap();
             let app = app_at(&path);
-            assert_eq!(app.load_error, None);
-            assert!(!app.read_only);
+            assert_eq!(app.session.load_error(), None);
+            assert!(app.session.writable());
         }
     }
 
@@ -1808,7 +1349,7 @@ mod session {
         let mut h = open(path.clone());
         click(&mut h, "Add line", 0);
         settle(&mut h);
-        assert_eq!(app_at(&path).lab.cultures.len(), 1);
+        assert_eq!(app_at(&path).session.lab.cultures.len(), 1);
     }
 
     fn content(lab: &Lab) -> serde_json::Value {
@@ -1819,8 +1360,8 @@ mod session {
     fn a_backup_restores_the_same_content() {
         let path = scratch("restore");
         let mut app = app_at(&path);
-        app.lab = demo::lab();
-        let before = content(&app.lab);
+        app.session.lab = demo::lab();
+        let before = content(&app.session.lab);
 
         app.clear_data();
         app.clear_data();
@@ -1829,12 +1370,12 @@ mod session {
 
         let original = backups.last().unwrap().clone();
         app.restore(&original);
-        assert_eq!(content(&app.lab), before);
-        assert_eq!(content(&app_at(&path).lab), before);
+        assert_eq!(content(&app.session.lab), before);
+        assert_eq!(content(&app_at(&path).session.lab), before);
         assert_eq!(storage::backups(&path).len(), 3);
 
         app.restore(&path.with_file_name("missing.json"));
-        assert_eq!(content(&app.lab), before);
+        assert_eq!(content(&app.session.lab), before);
     }
 
     #[test]
@@ -1842,11 +1383,11 @@ mod session {
         let path = scratch("backup-fails");
         std::fs::write(storage::backups_dir(&path), "in the way").unwrap();
         let mut app = app_at(&path);
-        app.lab = demo::lab();
-        let before = content(&app.lab);
+        app.session.lab = demo::lab();
+        let before = content(&app.session.lab);
         app.clear_data();
         app.load_example();
-        assert_eq!(content(&app.lab), before);
+        assert_eq!(content(&app.session.lab), before);
     }
 
     fn request_close(h: &mut H<'_>) -> bool {
@@ -1876,7 +1417,7 @@ mod session {
 
         std::fs::remove_dir(&blocker).unwrap();
         click(&mut h, "Try again", 0);
-        assert_eq!(app_at(&path).lab.notebook.len(), 1);
+        assert_eq!(app_at(&path).session.lab.notebook.len(), 1);
         assert!(!request_close(&mut h));
     }
 
@@ -1968,8 +1509,12 @@ mod session {
 
     fn open_plates(tag: &str, size: egui::Vec2) -> H<'static> {
         let mut h = open_sized(scratch(tag), size);
-        h.state_mut().lab = Lab::default();
-        plates::create(&mut h.state_mut().lab, &mut UiState::default(), &mut false);
+        h.state_mut().session.lab = Lab::default();
+        plates::create(
+            &mut h.state_mut().session.lab,
+            &mut UiState::default(),
+            &mut false,
+        );
         h.state_mut().state.view = View::Plates;
         h.run_steps(4);
         h
@@ -1996,7 +1541,7 @@ mod session {
             .type_text("siCtrl");
         h.run_steps(2);
         keys_plain(&mut h, Key::Enter);
-        let plate = &h.state().lab.plates[0];
+        let plate = &h.state().session.lab.plates[0];
         assert_eq!(plate.wells.len(), 4);
         assert_eq!(plate.well((1, 1)).unwrap().sample, "siCtrl");
 
@@ -2021,13 +1566,13 @@ mod session {
         condition.type_text("24 h");
         h.run_steps(3);
         click(&mut h, "Apply to 12 wells", 0);
-        assert_eq!(h.state().lab.plates[0].wells.len(), 12);
+        assert_eq!(h.state().session.lab.plates[0].wells.len(), 12);
         click(&mut h, "24 h (12)", 0);
         assert_eq!(selected_wells(&h), 12);
         click(&mut h, "Clear wells", 0);
         assert!(exists(&h, "Clear these wells?"));
         click(&mut h, "Clear wells", 1);
-        assert!(h.state().lab.plates[0].wells.is_empty());
+        assert!(h.state().session.lab.plates[0].wells.is_empty());
     }
 
     #[test]
@@ -2040,10 +1585,10 @@ mod session {
         h.run_steps(3);
         click(&mut h, "Well B2, empty", 0);
         assert!(exists(&h, "Typed labels are not applied yet."));
-        assert!(h.state().lab.plates[0].wells.is_empty());
+        assert!(h.state().session.lab.plates[0].wells.is_empty());
         click(&mut h, "Apply to 1 well", 0);
         assert_eq!(
-            h.state().lab.plates[0].well((1, 1)).unwrap().sample,
+            h.state().session.lab.plates[0].well((1, 1)).unwrap().sample,
             "siCtrl"
         );
         assert!(!exists(&h, "Typed labels are not applied yet."));
@@ -2072,9 +1617,9 @@ mod session {
         click(&mut h, "Add a cell line", 0);
         type_into(&mut h, 1, "HeLa");
         click(&mut h, "Freeze vials", 0);
-        let batch = &h.state().lab.freezes[0];
+        let batch = &h.state().session.lab.freezes[0];
         assert_eq!((batch.line.as_str(), batch.remaining()), ("HeLa", 1));
-        assert_eq!(batch.culture_id, Some(h.state().lab.cultures[0].id));
+        assert_eq!(batch.culture_id, Some(h.state().session.lab.cultures[0].id));
 
         click(&mut h, "Thaw", 0);
         let today = crate::format::today().format("%Y-%m-%d").to_string();
@@ -2089,14 +1634,22 @@ mod session {
         }
         h.run_steps(3);
         click(&mut h, "Record thaw", 0);
-        assert_eq!(h.state().lab.freezes[0].remaining(), 1, "invalid date");
+        assert_eq!(
+            h.state().session.lab.freezes[0].remaining(),
+            1,
+            "invalid date"
+        );
         click(&mut h, "Today", 1);
         click(&mut h, "Record thaw", 0);
-        assert_eq!(h.state().lab.freezes[0].remaining(), 0);
+        assert_eq!(h.state().session.lab.freezes[0].remaining(), 0);
         click(&mut h, "Remove thaw", 0);
-        assert_eq!(h.state().lab.freezes[0].remaining(), 0, "asks first");
+        assert_eq!(
+            h.state().session.lab.freezes[0].remaining(),
+            0,
+            "asks first"
+        );
         click(&mut h, "Remove", 0);
-        assert_eq!(h.state().lab.freezes[0].remaining(), 1);
+        assert_eq!(h.state().session.lab.freezes[0].remaining(), 1);
         click(&mut h, "Thaw", 0);
         click(&mut h, "Record thaw", 0);
         click(&mut h, "Thaw", 0);
@@ -2121,7 +1674,7 @@ mod session {
         type_into(&mut h, count - 1, "looks healthy");
         click(&mut h, "Record passage", 1);
 
-        let lab = &h.state().lab;
+        let lab = &h.state().session.lab;
         assert!(lab.cultures[0].vessel.contains("T175"));
         let body = &lab.notebook[0].body;
         assert!(body.starts_with("Split 1:10 into "), "{body}");

@@ -9,13 +9,16 @@ mod lab;
 mod notebook;
 mod plates;
 mod protocols;
+mod session;
 mod settings;
+mod snapshot;
 mod stocks;
 mod storage;
 mod theme;
 mod timers;
 mod ui_state;
 mod widgets;
+mod window;
 
 use std::path::PathBuf;
 
@@ -73,7 +76,7 @@ fn main() -> eframe::Result {
             } else {
                 [1280.0, 840.0]
             }))
-            .with_min_inner_size([app::MIN_WIDTH, app::MIN_HEIGHT]),
+            .with_min_inner_size([window::MIN_WIDTH, window::MIN_HEIGHT]),
         ..Default::default()
     };
 

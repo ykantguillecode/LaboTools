@@ -10,7 +10,20 @@ use crate::theme::{SP_SM, T_LABEL};
 use crate::ui_state::{AppDialog, UiState};
 use crate::widgets;
 
-pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool, path: &Path) {
+/// What only the app can do, because it needs the open file.
+pub enum Request {
+    Save,
+    ExportBackup,
+}
+
+pub fn show(
+    ui: &mut egui::Ui,
+    lab: &mut Lab,
+    st: &mut UiState,
+    dirty: &mut bool,
+    path: &Path,
+) -> Option<Request> {
+    let mut request = None;
     widgets::page(ui, 560.0, |ui| {
         ui.set_max_width(ui.available_width().min(560.0));
         widgets::page_header(
@@ -33,7 +46,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             ui,
             &format!(
                 "Follow system switches with the desktop. The interface zooms with {} + and −.",
-                crate::app::MOD
+                crate::ui_state::MOD
             ),
         );
 
@@ -51,10 +64,10 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         ui.add_space(SP_SM);
         ui.horizontal_wrapped(|ui| {
             if ui.button("Save now").clicked() {
-                st.force_save = true;
+                request = Some(Request::Save);
             }
             if ui.button("Export backup").clicked() {
-                st.export_backup = true;
+                request = Some(Request::ExportBackup);
             }
             if ui.button("Copy path").clicked() {
                 ui.ctx().copy_text(path.display().to_string());
@@ -105,18 +118,5 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         }
     });
 
-    if st.dialog == Some(AppDialog::ClearData)
-        && let Some(confirmed) = widgets::confirm(
-            ui.ctx(),
-            "reset-lab",
-            "Clear all lab data?",
-            "Every notebook entry, protocol, culture, reagent, stock and timer will be removed from this lab file. A backup is written first.",
-            "Clear all data",
-        )
-    {
-        if confirmed {
-            st.clear_data = true;
-        }
-        st.dialog = None;
-    }
+    request
 }

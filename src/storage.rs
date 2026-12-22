@@ -45,15 +45,16 @@ pub fn lock(data: &Path) -> Result<Option<fs::File>, String> {
     }
 }
 
-pub fn load(path: &Path) -> Result<Lab, String> {
+/// `None` when there is no file.
+pub fn load(path: &Path) -> Result<Option<Lab>, String> {
     match fs::read_to_string(path) {
-        Ok(text) => parse(&text).map_err(|err| {
+        Ok(text) => parse(&text).map(Some).map_err(|err| {
             format!(
                 "Could not read {}: {err}. The file was left untouched.",
                 path.display()
             )
         }),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Lab::default()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(format!("Could not open {}: {err}", path.display())),
     }
 }
@@ -194,7 +195,7 @@ mod tests {
         let path = dir.join("lab.json");
         let original = r#"{"schema": 1, "name": "old"}"#;
         fs::write(&path, original).unwrap();
-        let lab = load(&path).unwrap();
+        let lab = load(&path).unwrap().unwrap();
         save(&lab, &path).unwrap();
         save(&lab, &path).unwrap();
         let kept = backups(&path);
@@ -225,7 +226,7 @@ mod tests {
         let dir = std::env::temp_dir().join("labtools-storage-format");
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("lab.json");
-        save(&load(&fixture).unwrap(), &path).unwrap();
+        save(&load(&fixture).unwrap().unwrap(), &path).unwrap();
         let before = fs::read_to_string(&fixture).unwrap();
         let after = fs::read_to_string(&path).unwrap();
         assert_eq!(after.lines().count(), before.lines().count(), "{after}");
