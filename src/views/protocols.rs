@@ -148,12 +148,15 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(28, 24))
             .show(ui, |ui| {
-                theme::empty_state(
+                if theme::empty_state(
                     ui,
                     "No protocol selected",
                     "Pick a procedure from the list, or write a new one.",
                     "New protocol",
-                );
+                ) {
+                    actions::new_protocol(lab, st);
+                    *dirty = true;
+                }
             });
         return;
     };
@@ -393,7 +396,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     if add_step {
         let step_id = lab.new_id();
         if let Some(protocol) = lab.protocols.iter_mut().find(|p| p.id == id) {
-            protocol.steps.push(ProtocolStep {
+            protocol.add_step(ProtocolStep {
                 id: step_id,
                 title: String::new(),
                 detail: String::new(),
@@ -403,18 +406,12 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             *dirty = true;
         }
     }
-    if let Some(step_index) = remove_step {
-        if let Some(protocol) = lab.protocols.iter_mut().find(|p| p.id == id) {
-            if step_index < protocol.steps.len() {
-                protocol.steps.remove(step_index);
-                if let Some(run) = &mut protocol.run {
-                    run.step = run.step.min(protocol.steps.len().saturating_sub(1));
-                    run.done.truncate(protocol.steps.len());
-                }
-                protocol.updated = Local::now();
-                *dirty = true;
-            }
-        }
+    if let Some(step_index) = remove_step
+        && let Some(protocol) = lab.protocols.iter_mut().find(|p| p.id == id)
+    {
+        protocol.remove_step(step_index);
+        protocol.updated = Local::now();
+        *dirty = true;
     }
     if let Some((label, secs)) = timer_request {
         let timer_id = actions::add_timer(lab, label, secs);

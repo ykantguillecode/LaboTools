@@ -705,7 +705,7 @@ pub fn elide(ui: &Ui, text: &str, font: &FontId, max_width: f32) -> String {
     let chars: Vec<char> = text.chars().collect();
     let (mut lo, mut hi) = (0usize, chars.len());
     while lo < hi {
-        let mid = (lo + hi + 1) / 2;
+        let mid = (lo + hi).div_ceil(2);
         let candidate = format!("{}…", chars[..mid].iter().collect::<String>());
         if width(&candidate) <= max_width {
             lo = mid;

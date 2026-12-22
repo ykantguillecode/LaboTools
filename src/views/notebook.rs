@@ -173,12 +173,15 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         egui::Frame::NONE
             .inner_margin(Margin::symmetric(28, 24))
             .show(ui, |ui| {
-                theme::empty_state(
+                if theme::empty_state(
                     ui,
                     "No entry selected",
                     "Choose an entry from the list, or start a new one.",
                     "New entry",
-                );
+                ) {
+                    actions::new_note(lab, st);
+                    *dirty = true;
+                }
             });
         return;
     }
@@ -241,7 +244,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                                 "Status",
                                 ("note-status", note.id),
                                 &mut note.status,
-                                &NoteStatus::ALL.map(|s| (s, s.label())).to_vec(),
+                                &NoteStatus::ALL.map(|s| (s, s.label())),
                             ) {
                                 *dirty = true;
                             }

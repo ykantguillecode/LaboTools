@@ -150,7 +150,7 @@ pub struct Primer {
 impl Default for Primer {
     fn default() -> Self {
         Self {
-            sequence: "AGCGGTACCGT".to_owned(),
+            sequence: "AGCGGTACCGTAGCTTGACA".to_owned(),
         }
     }
 }
@@ -185,14 +185,25 @@ impl Default for Pcr {
 }
 
 impl Pcr {
+    fn components(&self) -> [f64; 6] {
+        [
+            self.buffer,
+            self.dntp,
+            self.forward,
+            self.reverse,
+            self.template,
+            self.polymerase,
+        ]
+    }
+
+    fn valid(&self) -> bool {
+        positive(&[self.total_volume])
+            && non_negative(&[self.overage_percent])
+            && non_negative(&self.components())
+    }
+
     fn water(&self) -> f64 {
-        self.total_volume
-            - (self.buffer
-                + self.dntp
-                + self.forward
-                + self.reverse
-                + self.template
-                + self.polymerase)
+        snap(self.total_volume - self.components().iter().sum::<f64>())
     }
 }
 
@@ -346,7 +357,7 @@ fn number(ui: &mut egui::Ui, label: &str, value: &mut f64, speed: f64, suffix: &
             .add(
                 egui::DragValue::new(value)
                     .speed(speed)
-                    .max_decimals(4)
+                    .max_decimals(9)
                     .suffix(suffix),
             )
             .changed();
@@ -360,7 +371,8 @@ fn result_card(
     value: String,
     unit: &str,
     rows: &[(String, String)],
-    note: Option<&str>,
+    note: &str,
+    error: Option<&str>,
 ) {
     let p = theme::palette(ui);
     theme::card(ui, |ui| {
@@ -394,19 +406,60 @@ fn result_card(
                 });
             });
         }
-        if let Some(note) = note {
-            ui.add_space(6.0);
-            ui.label(RichText::new(note).size(10.5).color(p.muted));
-        }
+        ui.add_space(6.0);
+        let (text, color) = match error {
+            Some(error) => (error, p.bad),
+            None => (note, p.muted),
+        };
+        ui.label(RichText::new(text).size(10.5).color(color));
     });
 }
 
+/// At least `decimals` places, and enough of them that a non-zero value never
+/// reads as zero.
 fn fmt(value: f64, decimals: usize) -> String {
-    if value.is_finite() {
-        format!("{:.*}", decimals, value)
-    } else {
-        "—".to_owned()
+    if !value.is_finite() {
+        return "—".to_owned();
     }
+    let magnitude = value.abs();
+    if magnitude == 0.0 {
+        return format!("{:.*}", decimals, 0.0);
+    }
+    if magnitude < 1e-4 {
+        return format!("{value:.2e}");
+    }
+    let significant = (1 - magnitude.log10().floor() as i32).max(0) as usize;
+    format!("{:.*}", decimals.max(significant), value)
+}
+
+/// A volume in mL, shown in µL below 1 mL.
+fn volume(ml: f64) -> String {
+    if !ml.is_finite() {
+        "—".to_owned()
+    } else if ml != 0.0 && ml.abs() < 1.0 {
+        format!("{} µL", fmt(ml * 1000.0, 1))
+    } else {
+        format!("{} mL", fmt(ml, 2))
+    }
+}
+
+/// Drops the floating-point residue of a subtraction, including `-0.0`.
+fn snap(value: f64) -> f64 {
+    if value.abs() < 1e-9 { 0.0 } else { value }
+}
+
+fn positive(values: &[f64]) -> bool {
+    values.iter().all(|v| v.is_finite() && *v > 0.0)
+}
+
+fn non_negative(values: &[f64]) -> bool {
+    values.iter().all(|v| v.is_finite() && *v >= 0.0)
+}
+
+const TOO_SMALL: &str = "Below 0.5 µL is not pipettable: dilute the stock first.";
+
+fn too_small(ul: f64) -> bool {
+    ul > 0.0 && ul < 0.5
 }
 
 fn molarity(ui: &mut egui::Ui, state: &mut Molarity) {
@@ -422,7 +475,13 @@ fn molarity(ui: &mut egui::Ui, state: &mut Molarity) {
             });
         },
         move |ui| {
-            let state = &snapshot;
+            let mut state = snapshot;
+            let valid = positive(&[state.molarity, state.volume_ml, state.mw]);
+            if !valid {
+                state.molarity = f64::NAN;
+                state.volume_ml = f64::NAN;
+                state.mw = f64::NAN;
+            }
             let mass_mg = state.molarity * (state.volume_ml / 1000.0) * state.mw * 1000.0;
             result_card(
                 ui,
@@ -443,7 +502,9 @@ fn molarity(ui: &mut egui::Ui, state: &mut Molarity) {
                         ),
                     ),
                 ],
-                Some("Dissolve in about 80% of the final volume, then top up to the mark."),
+                "Dissolve in about 80% of the final volume, then top up to the mark.",
+                (!valid)
+                    .then_some("Concentration, volume and molecular weight must be above zero."),
             );
         },
     );
@@ -463,39 +524,35 @@ fn dilution(ui: &mut egui::Ui, state: &mut Dilution) {
         },
         move |ui| {
             let state = &snapshot;
-            let v1 = if state.stock > 0.0 {
-                state.working * state.final_volume_ml / state.stock
+            let error = if !positive(&[state.stock, state.working, state.final_volume_ml]) {
+                Some("Concentrations and volume must be above zero.")
+            } else if state.working > state.stock {
+                Some("The working concentration must be below the stock concentration.")
             } else {
-                f64::NAN
+                None
             };
-            let diluent = state.final_volume_ml - v1;
-            let factor = if state.working > 0.0 {
-                state.stock / state.working
+            let (v1, diluent, factor) = if error.is_none() {
+                let v1 = state.working * state.final_volume_ml / state.stock;
+                (
+                    v1,
+                    snap(state.final_volume_ml - v1),
+                    state.stock / state.working,
+                )
             } else {
-                f64::NAN
+                (f64::NAN, f64::NAN, f64::NAN)
             };
-            let valid = v1.is_finite() && v1 <= state.final_volume_ml + 1e-9;
+            let small = too_small(v1 * 1000.0) || too_small(diluent * 1000.0);
             result_card(
                 ui,
                 "Stock to add",
-                if valid {
-                    fmt(v1 * 1000.0, 1)
-                } else {
-                    "—".to_owned()
-                },
+                fmt(v1 * 1000.0, 1),
                 "µL",
                 &[
-                    (
-                        "Diluent".to_owned(),
-                        format!("{} mL", fmt(diluent.max(0.0), 2)),
-                    ),
+                    ("Diluent".to_owned(), volume(diluent)),
                     ("Dilution factor".to_owned(), format!("{}×", fmt(factor, 2))),
                 ],
-                if valid {
-                    Some("Add the stock to part of the diluent, then bring to the final volume.")
-                } else {
-                    Some("The working concentration must be below the stock concentration.")
-                },
+                "Add the stock to part of the diluent, then bring to the final volume.",
+                error.or(small.then_some(TOO_SMALL)),
             );
         },
     );
@@ -525,8 +582,16 @@ fn nucleic(ui: &mut egui::Ui, state: &mut Nucleic) {
             });
         },
         move |ui| {
-            let state = &snapshot;
-            let concentration = state.a260 * state.kind.factor() * state.dilution;
+            let mut state = snapshot;
+            let valid = non_negative(&[state.a260, state.a280])
+                && positive(&[state.dilution, state.volume_ul]);
+            let mut factor = state.kind.factor();
+            if !valid {
+                state.a260 = f64::NAN;
+                state.a280 = f64::NAN;
+                factor = f64::NAN;
+            }
+            let concentration = state.a260 * factor * state.dilution;
             let yield_ug = concentration * state.volume_ul / 1000.0;
             let ratio = if state.a280 > 0.0 {
                 state.a260 / state.a280
@@ -550,9 +615,12 @@ fn nucleic(ui: &mut egui::Ui, state: &mut Nucleic) {
                 &[
                     ("Total yield".to_owned(), format!("{} µg", fmt(yield_ug, 2))),
                     ("A260/A280".to_owned(), fmt(ratio, 2)),
-                    ("Factor used".to_owned(), fmt(state.kind.factor(), 0)),
+                    ("Factor used".to_owned(), fmt(factor, 0)),
                 ],
-                Some(ratio_note),
+                ratio_note,
+                (!valid).then_some(
+                    "Absorbances cannot be negative; dilution factor and volume must be above zero.",
+                ),
             );
         },
     );
@@ -587,26 +655,25 @@ fn primer(ui: &mut egui::Ui, state: &mut Primer) {
                 .chars()
                 .filter(|c| !c.is_whitespace())
                 .collect::<String>();
-            let invalid = seq
-                .chars()
-                .any(|c| !matches!(c, 'A' | 'C' | 'G' | 'T' | 'U' | 'N'));
-            let length = seq.len();
-            let gc = seq.chars().filter(|c| matches!(c, 'G' | 'C')).count();
-            let at = seq.chars().filter(|c| matches!(c, 'A' | 'T' | 'U')).count();
-            let wallace = 2.0 * at as f64 + 4.0 * gc as f64;
-            let gc_formula = if length > 0 {
-                64.9 + 41.0 * (gc as f64 - 16.4) / length as f64
+            let invalid = seq.chars().any(|c| !matches!(c, 'A' | 'C' | 'G' | 'T'));
+            let usable = !invalid && !seq.is_empty();
+            let length = if usable { seq.len() as f64 } else { f64::NAN };
+            let gc = seq.chars().filter(|c| matches!(c, 'G' | 'C')).count() as f64;
+            let wallace = if usable {
+                2.0 * (length - gc) + 4.0 * gc
             } else {
                 f64::NAN
             };
-            let gc_percent = if length > 0 {
-                gc as f64 / length as f64 * 100.0
+            // The GC formula goes wildly wrong (even negative) on short oligos.
+            let gc_formula = if length > 13.0 {
+                64.9 + 41.0 * (gc - 16.4) / length
             } else {
                 f64::NAN
             };
-            let note = if invalid {
-                "Sequence contains characters other than A, C, G, T, U or N."
-            } else if length < 18 {
+            let gc_percent = gc / length * 100.0;
+            let note = if length <= 13.0 {
+                "The GC formula needs more than 13 nt; use the Wallace rule."
+            } else if length < 18.0 {
                 "Short primers anneal less specifically; check the intended target."
             } else if gc_percent > 65.0 {
                 "High GC content: secondary structure or hairpins are more likely."
@@ -620,10 +687,11 @@ fn primer(ui: &mut egui::Ui, state: &mut Primer) {
                 "°C",
                 &[
                     ("Wallace rule".to_owned(), format!("{} °C", fmt(wallace, 1))),
-                    ("Length".to_owned(), format!("{length} nt")),
+                    ("Length".to_owned(), format!("{} nt", fmt(length, 0))),
                     ("GC content".to_owned(), format!("{}%", fmt(gc_percent, 1))),
                 ],
-                Some(note),
+                note,
+                (!usable).then_some("Enter a sequence using only A, C, G and T."),
             );
         },
     );
@@ -668,7 +736,11 @@ fn pcr(ui: &mut egui::Ui, state: &mut Pcr) {
                 number(ui, "Reverse primer", &mut state.reverse, 0.05, " µL");
                 number(ui, "Template", &mut state.template, 0.1, " µL");
                 number(ui, "Polymerase", &mut state.polymerase, 0.05, " µL");
-                let water = state.water();
+                let water = if state.valid() {
+                    state.water()
+                } else {
+                    f64::NAN
+                };
                 theme::caption(
                     ui,
                     &format!(
@@ -679,8 +751,22 @@ fn pcr(ui: &mut egui::Ui, state: &mut Pcr) {
             });
         },
         move |ui| {
-            let state = &snapshot;
+            let mut state = snapshot;
             let p = theme::palette(ui);
+            let valid = state.valid();
+            if !valid {
+                for v in [
+                    &mut state.total_volume,
+                    &mut state.buffer,
+                    &mut state.dntp,
+                    &mut state.forward,
+                    &mut state.reverse,
+                    &mut state.template,
+                    &mut state.polymerase,
+                ] {
+                    *v = f64::NAN;
+                }
+            }
             let reactions = state.reactions as f64;
             let scale = reactions * (1.0 + state.overage_percent / 100.0);
             let water = state.water();
@@ -737,14 +823,21 @@ fn pcr(ui: &mut egui::Ui, state: &mut Pcr) {
                     });
 
                 ui.add_space(6.0);
-                if water < 0.0 {
-                    ui.label(
-                        RichText::new(
-                            "Components exceed the reaction volume. Lower a volume or raise the total.",
-                        )
-                        .size(10.5)
-                        .color(p.bad),
-                    );
+                let error = if !valid {
+                    Some(
+                        "Volumes and overage cannot be negative; the reaction volume must be above zero.",
+                    )
+                } else if water < 0.0 {
+                    Some(
+                        "Components exceed the reaction volume. Lower a volume or raise the total.",
+                    )
+                } else if rows.iter().any(|(_, v)| too_small(v * scale)) {
+                    Some(TOO_SMALL)
+                } else {
+                    None
+                };
+                if let Some(error) = error {
+                    ui.label(RichText::new(error).size(10.5).color(p.bad));
                 } else {
                     ui.label(
                         RichText::new(
@@ -790,53 +883,44 @@ fn seeding(ui: &mut egui::Ui, state: &mut Seeding) {
             });
         },
         move |ui| {
-            let state = &snapshot;
-            let total_cells = state.cells_per_well * state.wells as f64;
-            let suspension_per_well = if state.cells_per_ml > 0.0 {
-                state.cells_per_well / state.cells_per_ml * 1000.0
+            let mut state = snapshot;
+            let valid = positive(&[state.cells_per_ml, state.well_volume_ml])
+                && non_negative(&[state.cells_per_well]);
+            let mut wells = state.wells as f64;
+            if !valid {
+                state.cells_per_ml = f64::NAN;
+                state.cells_per_well = f64::NAN;
+                wells = f64::NAN;
+            }
+            let total_cells = state.cells_per_well * wells;
+            let suspension_per_well = state.cells_per_well / state.cells_per_ml * 1000.0;
+            let spare = snap(state.well_volume_ml - suspension_per_well / 1000.0);
+            let overflow = spare < 0.0;
+            let medium_per_well = if valid && !overflow { spare } else { f64::NAN };
+            let error = if !valid {
+                Some("Concentration and well volume must be above zero; cells cannot be negative.")
+            } else if overflow {
+                Some("The suspension alone exceeds the well volume. Concentrate the cells first.")
             } else {
-                f64::NAN
-            };
-            let medium_per_well = state.well_volume_ml - suspension_per_well / 1000.0;
-            let total_suspension = if state.cells_per_ml > 0.0 {
-                total_cells / state.cells_per_ml
-            } else {
-                f64::NAN
+                too_small(suspension_per_well)
+                    .then_some("Below 0.5 µL is not pipettable: dilute the cells first.")
             };
             result_card(
                 ui,
                 "Cell suspension per well",
-                if suspension_per_well.is_finite() {
-                    fmt(suspension_per_well, 1)
-                } else {
-                    "—".to_owned()
-                },
+                fmt(suspension_per_well, 1),
                 "µL",
                 &[
-                    (
-                        "Medium per well".to_owned(),
-                        format!("{} mL", fmt(medium_per_well.max(0.0), 2)),
-                    ),
-                    ("Total cells".to_owned(), format!("{}", fmt(total_cells, 0))),
+                    ("Medium per well".to_owned(), volume(medium_per_well)),
+                    ("Total cells".to_owned(), fmt(total_cells, 0)),
                     (
                         "Total suspension".to_owned(),
-                        format!("{} mL", fmt(total_suspension, 2)),
+                        volume(total_cells / state.cells_per_ml),
                     ),
-                    (
-                        "Total medium".to_owned(),
-                        format!(
-                            "{} mL",
-                            fmt((medium_per_well.max(0.0)) * state.wells as f64, 2)
-                        ),
-                    ),
+                    ("Total medium".to_owned(), volume(medium_per_well * wells)),
                 ],
-                if medium_per_well < 0.0 {
-                    Some(
-                        "The suspension alone exceeds the well volume. Concentrate the cells first.",
-                    )
-                } else {
-                    Some("Pipette the suspension into the medium and mix by gentle rocking.")
-                },
+                "Pipette the suspension into the medium and mix by gentle rocking.",
+                error,
             );
         },
     );
@@ -872,21 +956,23 @@ fn centrifuge(ui: &mut egui::Ui, state: &mut Centrifuge) {
             });
         },
         move |ui| {
-            let state = &snapshot;
+            let mut state = snapshot;
             let k = 1.118e-5;
+            let input = match state.mode {
+                CentrifugeMode::RpmToRcf => state.rpm,
+                CentrifugeMode::RcfToRpm => state.rcf,
+            };
+            let valid = positive(&[state.radius_cm, input]);
+            if !valid {
+                state.radius_cm = f64::NAN;
+                state.rpm = f64::NAN;
+                state.rcf = f64::NAN;
+            }
             let (rcf, rpm) = match state.mode {
                 CentrifugeMode::RpmToRcf => {
-                    let rcf = k * state.radius_cm * state.rpm * state.rpm;
-                    (rcf, state.rpm)
+                    (k * state.radius_cm * state.rpm * state.rpm, state.rpm)
                 }
-                CentrifugeMode::RcfToRpm => {
-                    let rpm = if state.radius_cm > 0.0 {
-                        (state.rcf / (k * state.radius_cm)).sqrt()
-                    } else {
-                        f64::NAN
-                    };
-                    (state.rcf, rpm)
-                }
+                CentrifugeMode::RcfToRpm => (state.rcf, (state.rcf / (k * state.radius_cm)).sqrt()),
             };
             let note = if rpm > 15_000.0 {
                 "Above 15,000 rpm: check the rotor and tube ratings."
@@ -905,7 +991,8 @@ fn centrifuge(ui: &mut egui::Ui, state: &mut Centrifuge) {
                         format!("{} cm", fmt(state.radius_cm, 1)),
                     ),
                 ],
-                Some(note),
+                note,
+                (!valid).then_some("Radius and speed or force must be above zero."),
             );
         },
     );
@@ -947,18 +1034,21 @@ fn serial(ui: &mut egui::Ui, state: &mut Serial) {
         move |ui| {
             let state = &snapshot;
             let p = theme::palette(ui);
-            let factor = state.factor.max(1.0);
+            let valid = positive(&[state.stock, state.volume_ml])
+                && state.factor.is_finite()
+                && state.factor > 1.0;
+            let factor = if valid { state.factor } else { f64::NAN };
             let transfer = state.volume_ml / factor;
-            let diluent = (state.volume_ml - transfer).max(0.0);
+            let diluent = state.volume_ml - transfer;
 
             theme::card(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(RichText::new("Dilution series").size(11.0).color(p.muted));
                 ui.label(
                     RichText::new(format!(
-                        "Transfer {} mL into {} mL diluent, {} times.",
-                        fmt(transfer, 2),
-                        fmt(diluent, 2),
+                        "Transfer {} into {} diluent, {} times.",
+                        volume(transfer),
+                        volume(diluent),
                         state.steps
                     ))
                     .size(11.5)
@@ -992,12 +1082,199 @@ fn serial(ui: &mut egui::Ui, state: &mut Serial) {
                         }
                     });
                 ui.add_space(6.0);
-                ui.label(
-                    RichText::new("Tube 0 is the stock. Change tips between transfers.")
-                        .size(10.5)
-                        .color(p.muted),
-                );
+                let (text, color) = if !valid {
+                    (
+                        "Stock and volume must be above zero, and the factor above 1.",
+                        p.bad,
+                    )
+                } else if too_small(transfer * 1000.0) || too_small(diluent * 1000.0) {
+                    (
+                        "Below 0.5 µL is not pipettable: raise the volume or lower the factor.",
+                        p.bad,
+                    )
+                } else {
+                    (
+                        "Tube 0 is the stock. Change tips between transfers.",
+                        p.muted,
+                    )
+                };
+                ui.label(RichText::new(text).size(10.5).color(color));
             });
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    /// The texts on screen after drawing one calculator.
+    fn draw<T: 'static>(state: T, show: fn(&mut egui::Ui, &mut T)) -> Harness<'static, T> {
+        let mut themed = false;
+        let mut h = Harness::builder()
+            .with_size(vec2(1000.0, 900.0))
+            // The number inputs have no accessible name yet.
+            .with_accessibility_check(false)
+            .build_ui_state(
+                move |ui, state| {
+                    // The app fonts hold the arrows the calculators use; they
+                    // are only available from the frame after `apply`.
+                    if themed {
+                        show(ui, state);
+                    } else {
+                        theme::apply(ui.ctx(), crate::model::ThemeChoice::Light);
+                        themed = true;
+                    }
+                },
+                state,
+            );
+        h.run_steps(4);
+        h
+    }
+
+    fn count<T>(h: &Harness<'_, T>, text: &str) -> usize {
+        h.query_all_by_label_contains(text).count()
+    }
+
+    #[test]
+    fn small_values_never_read_as_zero() {
+        assert_eq!(fmt(0.018, 2), "0.018");
+        assert_eq!(fmt(0.00001, 4), "1.00e-5");
+        assert_eq!(fmt(45.0, 1), "45.0");
+        assert_eq!(volume(0.018), "18.0 µL");
+        assert_eq!(volume(snap(-1e-15)), "0.00 mL");
+    }
+
+    #[test]
+    fn a_tiny_molarity_stays_in_its_input() {
+        let state = Molarity {
+            molarity: 0.00001,
+            ..Molarity::default()
+        };
+        let h = draw(state, molarity);
+        assert_eq!(h.state().molarity, 0.00001);
+        assert!(count(&h, "1.00e-5 M") > 0);
+    }
+
+    #[test]
+    fn molarity_rejects_impossible_inputs() {
+        for bad in [-1.0, 0.0, f64::NAN, f64::INFINITY] {
+            let state = Molarity {
+                volume_ml: bad,
+                ..Molarity::default()
+            };
+            let h = draw(state, molarity);
+            assert_eq!(count(&h, "must be above zero"), 1, "{bad}");
+            assert_eq!(count(&h, "— g"), 1, "{bad}");
+        }
+    }
+
+    #[test]
+    fn dilution_above_the_stock_gives_no_diluent() {
+        let state = Dilution {
+            stock: 1.0,
+            working: 2.0,
+            final_volume_ml: 1.0,
+        };
+        let h = draw(state, dilution);
+        assert_eq!(count(&h, "must be below the stock"), 1);
+        assert_eq!(count(&h, "0.00"), 0);
+    }
+
+    #[test]
+    fn dilution_warns_below_half_a_microlitre() {
+        let state = Dilution {
+            stock: 1000.0,
+            working: 0.1,
+            final_volume_ml: 1.0,
+        };
+        assert_eq!(count(&draw(state, dilution), TOO_SMALL), 1);
+    }
+
+    #[test]
+    fn negative_absorbance_is_rejected() {
+        let state = Nucleic {
+            a260: -0.1,
+            ..Nucleic::default()
+        };
+        let h = draw(state, nucleic);
+        assert_eq!(count(&h, "cannot be negative"), 1);
+        assert_eq!(count(&h, "— µg"), 1);
+    }
+
+    #[test]
+    fn primer_tm_needs_a_long_enough_dna_sequence() {
+        let short = Primer {
+            sequence: "ATAT".into(),
+        };
+        let h = draw(short, primer);
+        assert_eq!(count(&h, "-103"), 0);
+        assert_eq!(count(&h, "more than 13 nt"), 1);
+
+        let rna = Primer {
+            sequence: "AUGCAUGCAUGCAUGC".into(),
+        };
+        let h = draw(rna, primer);
+        assert_eq!(count(&h, "only A, C, G and T"), 1);
+        assert_eq!(count(&h, "— nt"), 1);
+    }
+
+    #[test]
+    fn a_full_pcr_reaction_has_zero_water() {
+        let state = Pcr {
+            total_volume: 4.6,
+            ..Pcr::default()
+        };
+        assert_eq!(state.water().to_string(), "0");
+        let h = draw(state, pcr);
+        assert_eq!(count(&h, "exceed"), 0);
+        assert_eq!(count(&h, "-0.00"), 0);
+    }
+
+    #[test]
+    fn pcr_rejects_negative_volumes() {
+        let state = Pcr {
+            overage_percent: -5.0,
+            ..Pcr::default()
+        };
+        let h = draw(state, pcr);
+        assert_eq!(count(&h, "cannot be negative"), 1);
+        assert_eq!(count(&h, "— µL total"), 0);
+        assert!(count(&h, "— µL") >= 14);
+    }
+
+    #[test]
+    fn seeding_rejects_a_missing_concentration() {
+        let state = Seeding {
+            cells_per_ml: 0.0,
+            ..Seeding::default()
+        };
+        let h = draw(state, seeding);
+        assert_eq!(count(&h, "must be above zero"), 1);
+        assert_eq!(count(&h, "0.00 mL"), 0);
+    }
+
+    #[test]
+    fn centrifuge_rejects_a_negative_radius() {
+        let state = Centrifuge {
+            radius_cm: -1.0,
+            ..Centrifuge::default()
+        };
+        let h = draw(state, centrifuge);
+        assert_eq!(count(&h, "must be above zero"), 1);
+        assert_eq!(count(&h, "— rpm"), 1);
+    }
+
+    #[test]
+    fn a_serial_factor_of_one_is_rejected() {
+        let state = Serial {
+            factor: 1.0,
+            ..Serial::default()
+        };
+        let h = draw(state, serial);
+        assert_eq!(count(&h, "factor above 1"), 1);
+        assert_eq!(count(&h, "Transfer — into — diluent"), 1);
+    }
 }

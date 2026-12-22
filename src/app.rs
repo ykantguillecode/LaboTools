@@ -112,6 +112,8 @@ pub struct UiState {
     pub reset_confirm: bool,
     pub load_example_confirm: bool,
     pub load_example: bool,
+    pub clear_data: bool,
+    pub restore_confirm: Option<PathBuf>,
     pub toast: Option<(String, Instant)>,
 }
 
@@ -149,6 +151,8 @@ impl Default for UiState {
             reset_confirm: false,
             load_example_confirm: false,
             load_example: false,
+            clear_data: false,
+            restore_confirm: None,
             toast: None,
         }
     }
@@ -174,6 +178,15 @@ impl UiState {
             || self.show_about
             || self.reset_confirm
             || self.load_example_confirm
+            || self.restore_confirm.is_some()
+    }
+
+    fn clear_selection(&mut self) {
+        self.selected_note = None;
+        self.selected_protocol = None;
+        self.selected_culture = None;
+        self.selected_reagent = None;
+        self.selected_stock = None;
     }
 }
 
@@ -184,6 +197,7 @@ struct SaveState {
     last_attempt: Option<Instant>,
 }
 
+#[derive(Default)]
 pub struct Launch {
     pub demo: bool,
     pub snapshot: Option<PathBuf>,
@@ -192,17 +206,7 @@ pub struct Launch {
     pub size: Option<[f32; 2]>,
 }
 
-impl Default for Launch {
-    fn default() -> Self {
-        Self {
-            demo: false,
-            snapshot: None,
-            view: None,
-            theme: None,
-            size: None,
-        }
-    }
-}
+const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
 const MIN_WIDTH: f32 = 960.0;
 const MIN_HEIGHT: f32 = 620.0;
@@ -328,6 +332,11 @@ pub struct LabTools {
     applied_theme: ThemeChoice,
     last_title: String,
     read_only: bool,
+    /// Why the data file could not be loaded. While set, nothing is written to it.
+    load_error: Option<String>,
+    /// Closing was stopped because the last changes could not be saved.
+    close_blocked: bool,
+    quit_unsaved: bool,
     snapshot: Option<(PathBuf, u32)>,
     frames: u32,
     resize: Option<ResizeDrag>,
@@ -335,49 +344,69 @@ pub struct LabTools {
 
 impl LabTools {
     pub fn new(cc: &eframe::CreationContext<'_>, launch: Launch) -> Self {
-        let path = storage::data_path();
-        let mut load_error = None;
-        let mut lab = if launch.demo {
-            Lab::demo()
+        let mut app = Self::open(storage::data_path(), launch.demo);
+        if let Some(theme) = launch.theme {
+            app.lab.settings.theme = theme;
+        }
+        if let Some(view) = launch.view.as_deref().and_then(View::from_key) {
+            app.state.view = view;
+        }
+        theme::apply(&cc.egui_ctx, app.lab.settings.theme);
+        app.applied_theme = app.lab.settings.theme;
+        app.snapshot = launch.snapshot.map(|path| (path, 3));
+        app
+    }
+
+    /// Loads the lab at `path`, or the example lab when `demo` is set. A file
+    /// that cannot be loaded leaves the app unable to write to it.
+    fn open(path: PathBuf, demo: bool) -> Self {
+        let (lab, load_error) = if demo {
+            (Lab::demo(), None)
         } else {
             match storage::load(&path) {
-                Ok(lab) => lab,
-                Err(err) => {
-                    load_error = Some(err);
-                    Lab::default()
-                }
+                Ok(lab) => (lab, None),
+                Err(err) => (Lab::default(), Some(err)),
             }
         };
-
-        if let Some(theme) = launch.theme {
-            lab.settings.theme = theme;
-        }
-
-        let mut state = UiState::default();
-        if let Some(view) = launch.view.as_deref().and_then(View::from_key) {
-            state.view = view;
-        }
-
-        theme::apply(&cc.egui_ctx, lab.settings.theme);
-        let read_only = launch.demo;
         let applied_theme = lab.settings.theme;
-
         Self {
             lab,
-            state,
+            state: UiState::default(),
             path,
             save: SaveState {
                 dirty: false,
                 last_saved: None,
-                error: load_error,
+                error: None,
                 last_attempt: None,
             },
             applied_theme,
             last_title: String::new(),
-            read_only,
-            snapshot: launch.snapshot.map(|path| (path, 3)),
+            read_only: demo || load_error.is_some(),
+            load_error,
+            close_blocked: false,
+            quit_unsaved: false,
+            snapshot: None,
             frames: 0,
             resize: None,
+        }
+    }
+
+    fn not_written(&self) -> &'static str {
+        if self.load_error.is_some() {
+            "Not saved: the data file could not be loaded"
+        } else {
+            "Example lab is not written to disk"
+        }
+    }
+
+    fn save_now(&mut self) {
+        self.persist();
+        if self.read_only {
+            self.state.notify(self.not_written());
+        } else if let Some(err) = &self.save.error {
+            self.state.notify(err.clone());
+        } else {
+            self.state.notify("Saved");
         }
     }
 
@@ -428,44 +457,83 @@ impl LabTools {
         self.save.dirty = true;
     }
 
-    fn load_example(&mut self) {
-        let theme = self.lab.settings.theme;
-        let name = self.lab.name.clone();
-        self.lab = Lab::demo();
-        if !name.trim().is_empty() {
-            self.lab.name = name;
+    /// Backs up the current lab before it is replaced. `false` means the
+    /// replacement must not happen. A read-only lab has nothing on disk to lose.
+    fn backed_up(&mut self) -> bool {
+        if self.read_only {
+            return true;
         }
-        self.lab.settings.theme = theme;
-        self.state.selected_note = None;
-        self.state.selected_protocol = None;
-        self.state.selected_culture = None;
-        self.state.selected_reagent = None;
-        self.state.selected_stock = None;
-        self.state.notify("Example lab loaded");
+        match storage::backup(&self.lab, &self.path) {
+            Ok(_) => true,
+            Err(err) => {
+                self.state.notify(format!("Nothing was changed. {err}"));
+                false
+            }
+        }
+    }
+
+    fn replace_lab(&mut self, lab: Lab, message: &str) {
+        self.lab = lab;
+        self.state.clear_selection();
+        self.state.notify(message);
         if !self.read_only {
             self.save.dirty = true;
         }
     }
 
-    fn export_backup(&mut self) {
-        let stamp = Local::now().format("%Y%m%d-%H%M%S");
-        let path = self
-            .path
-            .parent()
-            .unwrap_or_else(|| std::path::Path::new("."))
-            .join("backups")
-            .join(format!("labtools-{stamp}.json"));
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+    fn load_example(&mut self) {
+        if !self.backed_up() {
+            return;
         }
-        match storage::export(&self.lab, &path) {
-            Ok(()) => {
+        let mut lab = Lab::demo();
+        lab.settings.theme = self.lab.settings.theme;
+        if !self.lab.name.trim().is_empty() {
+            lab.name = self.lab.name.clone();
+        }
+        self.replace_lab(lab, "Example lab loaded");
+    }
+
+    fn clear_data(&mut self) {
+        if !self.backed_up() {
+            return;
+        }
+        let lab = Lab {
+            name: self.lab.name.clone(),
+            settings: self.lab.settings.clone(),
+            ..Lab::default()
+        };
+        self.replace_lab(lab, "Lab data cleared");
+    }
+
+    fn restore(&mut self, backup: &std::path::Path) {
+        if self.read_only {
+            self.state.notify(self.not_written());
+            return;
+        }
+        // `load` reads a missing file as an empty lab, which must not happen here.
+        let loaded = if backup.is_file() {
+            storage::load(backup)
+        } else {
+            Err(format!("{} no longer exists", backup.display()))
+        };
+        match loaded {
+            Ok(lab) => {
+                if self.backed_up() {
+                    self.replace_lab(lab, "Backup restored");
+                    self.persist();
+                }
+            }
+            Err(err) => self.state.notify(err),
+        }
+    }
+
+    fn export_backup(&mut self) {
+        match storage::backup(&self.lab, &self.path) {
+            Ok(path) => {
                 let shown = storage::short_path(&path);
                 self.state.notify(format!("Backup written to {shown}"));
             }
-            Err(err) => {
-                self.state.notify(err);
-            }
+            Err(err) => self.state.notify(err),
         }
     }
 
@@ -478,12 +546,7 @@ impl LabTools {
         let prefs = KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma);
 
         if ui.input_mut(|i| i.consume_shortcut(&save)) {
-            self.persist();
-            if self.read_only {
-                self.state.notify("Example lab is not written to disk");
-            } else {
-                self.state.notify("Saved");
-            }
+            self.save_now();
         }
         if ui.input_mut(|i| i.consume_shortcut(&sidebar)) {
             self.state.sidebar = !self.state.sidebar;
@@ -744,6 +807,8 @@ impl LabTools {
         let (text, tone) = if let Some(err) = &self.save.error {
             let _ = err;
             ("Save failed".to_owned(), Tone::Bad)
+        } else if self.load_error.is_some() {
+            ("Saving off".to_owned(), Tone::Bad)
         } else if self.read_only {
             ("Example lab".to_owned(), Tone::Neutral)
         } else if self.save.dirty {
@@ -808,7 +873,7 @@ impl LabTools {
             }
             ui.separator();
             if Self::menu_item(ui, "Save now", Some("Ctrl+S")) {
-                self.persist();
+                self.save_now();
                 ui.close();
             }
             if Self::menu_item(ui, "Export backup", None) {
@@ -833,6 +898,7 @@ impl LabTools {
                         .selectable_value(&mut self.lab.settings.theme, choice, choice.label())
                         .changed()
                     {
+                        self.save.dirty = true;
                         ui.close();
                     }
                 }
@@ -1047,15 +1113,15 @@ impl LabTools {
                             .color(p.muted),
                     );
 
-                    if let Some((message, until)) = &self.state.toast {
-                        if Instant::now() < *until {
-                            ui.add_space(14.0);
-                            ui.label(RichText::new(message).size(10.5).color(p.accent));
-                        }
+                    if let Some((message, until)) = &self.state.toast
+                        && Instant::now() < *until
+                    {
+                        ui.add_space(14.0);
+                        ui.label(RichText::new(message).size(10.5).color(p.accent));
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new("v0.1.0").size(10.0).color(p.muted));
+                        ui.label(RichText::new(VERSION).size(10.0).color(p.muted));
                         ui.add_space(8.0);
                         if self.state.sidebar {
                             ui.label(
@@ -1066,6 +1132,27 @@ impl LabTools {
                         }
                     });
                 });
+            });
+    }
+
+    fn load_error_banner(&self, ui: &mut egui::Ui) {
+        let Some(err) = &self.load_error else { return };
+        let p = theme::palette(ui);
+        egui::Panel::top("load-error")
+            .frame(
+                egui::Frame::NONE
+                    .fill(p.bg)
+                    .inner_margin(Margin::symmetric(14, 8)),
+            )
+            .show(ui, |ui| {
+                ui.label(RichText::new(err).size(12.0).color(p.bad));
+                ui.label(
+                    RichText::new(
+                        "Saving is off: nothing you do here will be kept. Move or repair the file, then restart LabTools.",
+                    )
+                    .size(12.0)
+                    .color(p.bad),
+                );
             });
     }
 
@@ -1100,9 +1187,13 @@ impl LabTools {
                     View::Calculators => {
                         views::calculators::show(ui, &mut self.lab, &mut self.state, &mut dirty)
                     }
-                    View::Settings => {
-                        views::settings::show(ui, &mut self.lab, &mut self.state, &mut dirty)
-                    }
+                    View::Settings => views::settings::show(
+                        ui,
+                        &mut self.lab,
+                        &mut self.state,
+                        &mut dirty,
+                        &self.path,
+                    ),
                 }
                 self.save.dirty = dirty;
             });
@@ -1123,6 +1214,29 @@ impl LabTools {
             }
             self.state.load_example_confirm = open;
         }
+        if let Some(backup) = self.state.restore_confirm.clone() {
+            let mut open = true;
+            let name = backup.file_name().unwrap_or_default().to_string_lossy();
+            if theme::confirm(
+                ctx,
+                "restore-backup",
+                &mut open,
+                "Restore this backup?",
+                &format!(
+                    "{name} replaces everything in this lab. The current lab is backed up first."
+                ),
+                "Restore",
+            ) {
+                self.restore(&backup);
+                open = false;
+            }
+            if !open {
+                self.state.restore_confirm = None;
+            }
+        }
+        if self.close_blocked {
+            self.close_blocked_modal(ctx);
+        }
         if self.state.show_shortcuts {
             shortcuts_modal(ctx, &mut self.state.show_shortcuts);
         }
@@ -1131,15 +1245,43 @@ impl LabTools {
         }
     }
 
+    fn close_blocked_modal(&mut self, ctx: &egui::Context) {
+        let p = theme::palette_for(ctx.style_of(ctx.theme()).visuals.dark_mode);
+        let modal = egui::Modal::new(egui::Id::unique("close-blocked")).show(ctx, |ui| {
+            ui.set_max_width(380.0);
+            ui.label(
+                RichText::new("Your changes are not saved")
+                    .size(16.0)
+                    .color(p.text),
+            );
+            ui.add_space(4.0);
+            let err = self.save.error.as_deref().unwrap_or_default();
+            ui.label(RichText::new(err).size(12.5).color(p.muted));
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if theme::primary_button(ui, "Try again").clicked() {
+                    self.persist();
+                    if !self.save.dirty {
+                        self.close_blocked = false;
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
+                if theme::danger_button(ui, "Quit without saving").clicked() {
+                    self.quit_unsaved = true;
+                    self.close_blocked = false;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+        });
+        if modal.should_close() {
+            self.close_blocked = false;
+        }
+    }
+
     fn handle_pending(&mut self) {
         if self.state.force_save {
             self.state.force_save = false;
-            self.persist();
-            self.state.notify(if self.read_only {
-                "Example lab is not written to disk"
-            } else {
-                "Saved"
-            });
+            self.save_now();
         }
         if self.state.export_backup {
             self.state.export_backup = false;
@@ -1148,6 +1290,10 @@ impl LabTools {
         if self.state.load_example {
             self.state.load_example = false;
             self.load_example();
+        }
+        if self.state.clear_data {
+            self.state.clear_data = false;
+            self.clear_data();
         }
     }
 
@@ -1170,7 +1316,7 @@ impl LabTools {
         let due = self
             .save
             .last_attempt
-            .map_or(true, |at| at.elapsed().as_millis() > 900);
+            .is_none_or(|at| at.elapsed().as_millis() > 900);
         if due {
             self.persist();
         } else {
@@ -1219,6 +1365,7 @@ impl LabTools {
         self.handle_shortcuts(ui);
 
         self.top_bar(ui);
+        self.load_error_banner(ui);
         self.status_bar(ui);
         if self.state.sidebar {
             self.nav(ui);
@@ -1227,9 +1374,17 @@ impl LabTools {
         self.resize_edges(ui);
         self.modals(ui.ctx());
 
-        if ui.ctx().input(|i| i.viewport().close_requested()) && self.save.dirty && !self.read_only
+        if ui.ctx().input(|i| i.viewport().close_requested())
+            && self.save.dirty
+            && !self.read_only
+            && !self.quit_unsaved
         {
             self.persist();
+            if self.save.dirty {
+                self.close_blocked = true;
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
         }
 
         self.handle_pending();
@@ -1238,10 +1393,10 @@ impl LabTools {
         if self.state.toast.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(500));
-            if let Some((_, until)) = &self.state.toast {
-                if Instant::now() >= *until {
-                    self.state.toast = None;
-                }
+            if let Some((_, until)) = &self.state.toast
+                && Instant::now() >= *until
+            {
+                self.state.toast = None;
             }
         }
 
@@ -1252,6 +1407,73 @@ impl LabTools {
 impl eframe::App for LabTools {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.ui_root(ui);
+    }
+}
+
+fn shortcuts_modal(ctx: &egui::Context, open: &mut bool) {
+    let p = theme::palette_for(ctx.style_of(ctx.theme()).visuals.dark_mode);
+    let modal = egui::Modal::new(egui::Id::unique("shortcuts-modal")).show(ctx, |ui| {
+        ui.set_max_width(430.0);
+        ui.label(RichText::new("Keyboard shortcuts").size(17.0).color(p.text));
+        ui.add_space(10.0);
+        egui::Grid::new("shortcuts-grid")
+            .num_columns(2)
+            .spacing(vec2(28.0, 7.0))
+            .show(ui, |ui| {
+                let rows = [
+                    ("New notebook entry", "Ctrl+N"),
+                    ("Save now", "Ctrl+S"),
+                    ("Preferences", "Ctrl+,"),
+                    ("Toggle sidebar", "Ctrl+B"),
+                    ("Jump to a section", "Ctrl+1…9"),
+                    ("Zoom the interface", "Ctrl + / − / 0"),
+                    ("Close a dialog", "Esc"),
+                ];
+                for (label, keys) in rows {
+                    ui.label(RichText::new(label).size(12.0).color(p.text));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(keys).size(11.0).monospace().color(p.muted));
+                    });
+                    ui.end_row();
+                }
+            });
+        ui.add_space(12.0);
+        if ui.button("Close").clicked() {
+            *open = false;
+        }
+    });
+    if modal.should_close() {
+        *open = false;
+    }
+}
+
+fn about_modal(ctx: &egui::Context, open: &mut bool) {
+    let p = theme::palette_for(ctx.style_of(ctx.theme()).visuals.dark_mode);
+    let modal = egui::Modal::new(egui::Id::unique("about-modal")).show(ctx, |ui| {
+        ui.set_max_width(390.0);
+        ui.label(RichText::new("LabTools").size(19.0).color(p.text));
+        ui.label(RichText::new(VERSION).size(11.0).color(p.muted));
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new(
+                "A local-first bench companion for molecular and cell biology labs. Notebook, protocols, cultures, reagents, freezer stocks and the calculations that come up every day — kept in one JSON file you own.",
+            )
+            .size(12.5)
+            .color(p.muted),
+        );
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new("Data stays on this computer. No account, no sync, no telemetry.")
+                .size(11.0)
+                .color(p.muted),
+        );
+        ui.add_space(14.0);
+        if ui.button("Close").clicked() {
+            *open = false;
+        }
+    });
+    if modal.should_close() {
+        *open = false;
     }
 }
 
@@ -1273,30 +1495,14 @@ mod session {
         dir.join("lab.json")
     }
 
-    fn app_at(path: &PathBuf) -> LabTools {
-        let lab = storage::load(path).unwrap_or_default();
+    fn app_at(path: &std::path::Path) -> LabTools {
+        let mut app = LabTools::open(path.to_path_buf(), false);
         // Force one theme application on the first frame.
-        let applied = match lab.settings.theme {
+        app.applied_theme = match app.lab.settings.theme {
             ThemeChoice::Light => ThemeChoice::Dark,
             _ => ThemeChoice::Light,
         };
-        LabTools {
-            lab,
-            state: UiState::default(),
-            path: path.clone(),
-            save: SaveState {
-                dirty: false,
-                last_saved: None,
-                error: None,
-                last_attempt: None,
-            },
-            applied_theme: applied,
-            last_title: String::new(),
-            read_only: false,
-            snapshot: None,
-            frames: 0,
-            resize: None,
-        }
+        app
     }
 
     fn open_sized(path: PathBuf, size: egui::Vec2) -> H<'static> {
@@ -1736,6 +1942,124 @@ mod session {
         );
     }
 
+    /// Opens `text` as the lab file, edits, autosaves and presses Ctrl+S.
+    fn assert_left_untouched(tag: &str, text: &str) -> String {
+        let path = scratch(tag);
+        std::fs::write(&path, text).unwrap();
+        let mut h = open(path.clone());
+        keys(&mut h, Key::N);
+        assert_eq!(h.state().lab.notebook.len(), 1);
+        settle(&mut h);
+        keys(&mut h, Key::S);
+        assert_eq!(std::fs::read(&path).unwrap(), text.as_bytes());
+        let error = h.state().load_error.clone().expect("load error is kept");
+        assert!(exists(&h, &error), "the error should stay on screen");
+        error
+    }
+
+    #[test]
+    fn a_corrupt_file_is_never_overwritten() {
+        assert_left_untouched("corrupt", "{ \"name\": \"half a fi");
+    }
+
+    #[test]
+    fn a_newer_schema_is_refused() {
+        let error = assert_left_untouched("schema", r#"{"schema": 2, "name": "future"}"#);
+        assert!(error.contains("schema 2"), "{error}");
+    }
+
+    #[test]
+    fn empty_and_older_files_still_load() {
+        for (tag, text) in [
+            ("empty-object", "{}"),
+            ("old-fields", r#"{"reagents": [{"name": "Tris"}]}"#),
+        ] {
+            let path = scratch(tag);
+            std::fs::write(&path, text).unwrap();
+            let app = app_at(&path);
+            assert_eq!(app.load_error, None);
+            assert!(!app.read_only);
+        }
+    }
+
+    #[test]
+    fn an_onboarding_record_survives_a_restart() {
+        let path = scratch("onboarding");
+        let mut h = open(path.clone());
+        click(&mut h, "Add line", 0);
+        settle(&mut h);
+        assert_eq!(app_at(&path).lab.cultures.len(), 1);
+    }
+
+    fn content(lab: &Lab) -> serde_json::Value {
+        serde_json::to_value(lab).unwrap()
+    }
+
+    #[test]
+    fn a_backup_restores_the_same_content() {
+        let path = scratch("restore");
+        let mut app = app_at(&path);
+        app.lab = Lab::demo();
+        let before = content(&app.lab);
+
+        app.clear_data();
+        app.clear_data();
+        let backups = storage::backups(&path);
+        assert_eq!(backups.len(), 2, "same-second backups must not collide");
+
+        let original = backups.last().unwrap().clone();
+        app.restore(&original);
+        assert_eq!(content(&app.lab), before);
+        assert_eq!(content(&app_at(&path).lab), before);
+        assert_eq!(storage::backups(&path).len(), 3);
+
+        app.restore(&path.with_file_name("missing.json"));
+        assert_eq!(content(&app.lab), before);
+    }
+
+    #[test]
+    fn nothing_is_destroyed_when_the_backup_fails() {
+        let path = scratch("backup-fails");
+        std::fs::write(storage::backups_dir(&path), "in the way").unwrap();
+        let mut app = app_at(&path);
+        app.lab = Lab::demo();
+        let before = content(&app.lab);
+        app.clear_data();
+        app.load_example();
+        assert_eq!(content(&app.lab), before);
+    }
+
+    fn request_close(h: &mut H<'_>) -> bool {
+        let root = egui::ViewportId::ROOT;
+        let viewport = h.input_mut().viewports.entry(root).or_default();
+        viewport.events.push(egui::ViewportEvent::Close);
+        h.step();
+        let cancelled = h.output().viewport_output[&root]
+            .commands
+            .contains(&egui::ViewportCommand::CancelClose);
+        let viewport = h.input_mut().viewports.entry(root).or_default();
+        viewport.events.clear();
+        h.run_steps(2);
+        cancelled
+    }
+
+    #[test]
+    fn closing_after_a_failed_save_is_stopped() {
+        let path = scratch("close");
+        let mut h = open(path.clone());
+        let blocker = path.with_extension("json.tmp");
+        std::fs::create_dir(&blocker).unwrap();
+        keys(&mut h, Key::N);
+
+        assert!(request_close(&mut h), "the close should be cancelled");
+        assert!(exists(&h, "Quit without saving"));
+
+        std::fs::remove_dir(&blocker).unwrap();
+        click(&mut h, "Try again", 0);
+        assert_eq!(app_at(&path).lab.notebook.len(), 1);
+        assert!(!request_close(&mut h));
+    }
+
     // kittest panics when a character has no glyph in the font, which in the app
     // shows up as an empty box. One test per tab so every bad glyph is reported.
     fn calculator_tab(tab: &str) {
@@ -1813,72 +2137,5 @@ mod session {
         ] {
             keys(&mut h, key);
         }
-    }
-}
-
-fn shortcuts_modal(ctx: &egui::Context, open: &mut bool) {
-    let p = theme::palette_for(ctx.style_of(ctx.theme()).visuals.dark_mode);
-    let modal = egui::Modal::new(egui::Id::unique("shortcuts-modal")).show(ctx, |ui| {
-        ui.set_max_width(430.0);
-        ui.label(RichText::new("Keyboard shortcuts").size(17.0).color(p.text));
-        ui.add_space(10.0);
-        egui::Grid::new("shortcuts-grid")
-            .num_columns(2)
-            .spacing(vec2(28.0, 7.0))
-            .show(ui, |ui| {
-                let rows = [
-                    ("New notebook entry", "Ctrl+N"),
-                    ("Save now", "Ctrl+S"),
-                    ("Preferences", "Ctrl+,"),
-                    ("Toggle sidebar", "Ctrl+B"),
-                    ("Jump to a section", "Ctrl+1…9"),
-                    ("Zoom the interface", "Ctrl + / − / 0"),
-                    ("Close a dialog", "Esc"),
-                ];
-                for (label, keys) in rows {
-                    ui.label(RichText::new(label).size(12.0).color(p.text));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(keys).size(11.0).monospace().color(p.muted));
-                    });
-                    ui.end_row();
-                }
-            });
-        ui.add_space(12.0);
-        if ui.button("Close").clicked() {
-            *open = false;
-        }
-    });
-    if modal.should_close() {
-        *open = false;
-    }
-}
-
-fn about_modal(ctx: &egui::Context, open: &mut bool) {
-    let p = theme::palette_for(ctx.style_of(ctx.theme()).visuals.dark_mode);
-    let modal = egui::Modal::new(egui::Id::unique("about-modal")).show(ctx, |ui| {
-        ui.set_max_width(390.0);
-        ui.label(RichText::new("LabTools").size(19.0).color(p.text));
-        ui.label(RichText::new("v0.1.0").size(11.0).color(p.muted));
-        ui.add_space(10.0);
-        ui.label(
-            RichText::new(
-                "A local-first bench companion for molecular and cell biology labs. Notebook, protocols, cultures, reagents, freezer stocks and the calculations that come up every day — kept in one JSON file you own.",
-            )
-            .size(12.5)
-            .color(p.muted),
-        );
-        ui.add_space(10.0);
-        ui.label(
-            RichText::new("Data stays on this computer. No account, no sync, no telemetry.")
-                .size(11.0)
-                .color(p.muted),
-        );
-        ui.add_space(14.0);
-        if ui.button("Close").clicked() {
-            *open = false;
-        }
-    });
-    if modal.should_close() {
-        *open = false;
     }
 }

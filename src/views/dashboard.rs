@@ -6,8 +6,8 @@ use egui::{Margin, RichText};
 use crate::actions;
 use crate::app::{UiState, View};
 use crate::model::{
-    CultureStatus, Lab, NoteStatus, format_date, format_duration, relative_days, short_date, today,
-    weekday_name,
+    CultureStatus, Lab, NoteStatus, format_date, format_duration, format_quantity, relative_days,
+    short_date, today, weekday_name,
 };
 use crate::theme::{self, Tone};
 
@@ -73,15 +73,15 @@ fn collect_alerts(lab: &Lab) -> Vec<Alert> {
             tone = Tone::Bad;
             let days = reagent.days_to_expiry().unwrap_or(0).abs();
             issues.push(format!("expired {} days ago", days));
-        } else if reagent.expires_within(30) {
-            if let Some(days) = reagent.days_to_expiry() {
-                issues.push(format!("expires in {} days", days.max(0)));
-            }
+        } else if reagent.expires_within(30)
+            && let Some(days) = reagent.days_to_expiry()
+        {
+            issues.push(format!("expires in {} days", days.max(0)));
         }
         if reagent.is_low() {
             issues.push(format!(
                 "low stock — {} {} left",
-                trim_float(reagent.quantity),
+                format_quantity(reagent.quantity),
                 reagent.unit
             ));
         }
@@ -156,7 +156,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                     });
 
                     if lab.is_empty() {
-                        onboarding(ui, lab, st);
+                        onboarding(ui, lab, st, dirty);
                         return;
                     }
 
@@ -203,6 +203,8 @@ fn stats(ui: &mut egui::Ui, lab: &Lab) {
     let low = lab.low_stock();
     let expiring = lab.expiring_soon();
     let running = lab.running_protocols();
+    let expired = lab.expired();
+    let flagged = low + expiring + expired > 0;
     let last = lab
         .notebook
         .iter()
@@ -216,7 +218,9 @@ fn stats(ui: &mut egui::Ui, lab: &Lab) {
     } else {
         "all below split point".to_owned()
     };
-    let reagent_note = if low + expiring > 0 {
+    let reagent_note = if expired > 0 {
+        format!("{low} low · {expiring} expiring · {expired} expired")
+    } else if flagged {
         format!("{low} low · {expiring} expiring")
     } else {
         "stock levels fine".to_owned()
@@ -245,11 +249,7 @@ fn stats(ui: &mut egui::Ui, lab: &Lab) {
             &reagent_count,
             "Reagents",
             &reagent_note,
-            if low + expiring > 0 {
-                Tone::Warn
-            } else {
-                Tone::Neutral
-            },
+            if flagged { Tone::Warn } else { Tone::Neutral },
         );
         theme::stat(
             &mut cols[2],
@@ -560,7 +560,7 @@ fn gaps(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     });
 }
 
-fn onboarding(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState) {
+fn onboarding(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     let p = theme::palette(ui);
     theme::card(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -613,6 +613,7 @@ fn onboarding(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState) {
                             "02" => actions::new_protocol(lab, st),
                             _ => actions::new_note(lab, st),
                         }
+                        *dirty = true;
                     }
                 });
             });
@@ -645,13 +646,5 @@ fn ago(dt: chrono::DateTime<Local>) -> String {
         format!("{} h ago", secs / 3600)
     } else {
         format!("{} days ago", secs / 86_400)
-    }
-}
-
-fn trim_float(value: f32) -> String {
-    if (value.fract()).abs() < 0.001 {
-        format!("{}", value as i64)
-    } else {
-        format!("{value:.1}")
     }
 }

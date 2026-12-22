@@ -1,10 +1,10 @@
 //! One JSON file per lab, written atomically.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::model::Lab;
+use crate::model::{Lab, SCHEMA};
 
 pub fn data_path() -> PathBuf {
     if let Some(path) = std::env::var_os("LABTOOLS_DATA") {
@@ -27,7 +27,7 @@ pub fn data_path() -> PathBuf {
 
 pub fn load(path: &Path) -> Result<Lab, String> {
     match fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text).map_err(|err| {
+        Ok(text) => parse(&text).map_err(|err| {
             format!(
                 "Could not read {}: {err}. The file was left untouched.",
                 path.display()
@@ -36,6 +36,21 @@ pub fn load(path: &Path) -> Result<Lab, String> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Lab::default()),
         Err(err) => Err(format!("Could not open {}: {err}", path.display())),
     }
+}
+
+fn parse(text: &str) -> Result<Lab, String> {
+    // Read the version on its own: a newer file may not parse as a `Lab` at all.
+    #[derive(serde::Deserialize)]
+    struct Version {
+        schema: Option<u32>,
+    }
+    let version: Version = serde_json::from_str(text).map_err(|err| err.to_string())?;
+    if let Some(schema) = version.schema.filter(|schema| *schema > SCHEMA) {
+        return Err(format!(
+            "it uses schema {schema}, newer than the {SCHEMA} this version supports"
+        ));
+    }
+    serde_json::from_str(text).map_err(|err| err.to_string())
 }
 
 pub fn save(lab: &Lab, path: &Path) -> Result<(), String> {
@@ -48,14 +63,59 @@ pub fn save(lab: &Lab, path: &Path) -> Result<(), String> {
         .map_err(|err| format!("Could not encode the lab file: {err}"))?;
 
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, text).map_err(|err| format!("Could not write {}: {err}", tmp.display()))?;
+    fs::File::create(&tmp)
+        .and_then(|file| write_synced(file, &text))
+        .map_err(|err| format!("Could not write {}: {err}", tmp.display()))?;
     fs::rename(&tmp, path).map_err(|err| format!("Could not replace {}: {err}", path.display()))
 }
 
-pub fn export(lab: &Lab, path: &Path) -> Result<(), String> {
+fn write_synced(mut file: fs::File, text: &str) -> io::Result<()> {
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
+}
+
+pub fn backups_dir(data: &Path) -> PathBuf {
+    data.parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("backups")
+}
+
+/// Writes a timestamped copy of `lab` next to the data file, never over an
+/// existing one.
+pub fn backup(lab: &Lab, data: &Path) -> Result<PathBuf, String> {
+    let dir = backups_dir(data);
+    let fail = |err: io::Error| format!("Could not write a backup in {}: {err}", dir.display());
+    fs::create_dir_all(&dir).map_err(fail)?;
     let text = serde_json::to_string_pretty(lab)
         .map_err(|err| format!("Could not encode the backup: {err}"))?;
-    fs::write(path, text).map_err(|err| format!("Could not write {}: {err}", path.display()))
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let mut n = 1;
+    loop {
+        let suffix = if n == 1 {
+            String::new()
+        } else {
+            format!("-{n:03}")
+        };
+        let path = dir.join(format!("labtools-{stamp}{suffix}.json"));
+        match fs::File::create_new(&path) {
+            Ok(file) => return write_synced(file, &text).map(|()| path).map_err(fail),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => n += 1,
+            Err(err) => return Err(fail(err)),
+        }
+    }
+}
+
+/// Backup files, newest first.
+pub fn backups(data: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(backups_dir(data))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    // By stem, so `…-002` sorts after the first backup of the same second.
+    found.sort_by_key(|path| std::cmp::Reverse(path.file_stem().map(|s| s.to_owned())));
+    found
 }
 
 pub fn short_path(path: &Path) -> String {

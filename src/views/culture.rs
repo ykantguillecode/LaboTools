@@ -157,12 +157,15 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(28, 24))
             .show(ui, |ui| {
-                theme::empty_state(
+                if theme::empty_state(
                     ui,
                     "No cell line selected",
                     "Choose a line from the list, or add the one you keep in culture.",
                     "Add a cell line",
-                );
+                ) {
+                    actions::new_culture(lab, st);
+                    *dirty = true;
+                }
             });
         return;
     };
@@ -287,9 +290,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                                     "Status",
                                     ("culture-status", culture.id),
                                     &mut culture.status,
-                                    &CultureStatus::ALL
-                                        .map(|s| (s, s.label()))
-                                        .to_vec(),
+                                    &CultureStatus::ALL.map(|s| (s, s.label())),
                                 ) {
                                     *dirty = true;
                                 }

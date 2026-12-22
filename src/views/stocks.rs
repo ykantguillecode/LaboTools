@@ -162,12 +162,15 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(28, 24))
             .show(ui, |ui| {
-                theme::empty_state(
+                if theme::empty_state(
                     ui,
                     "No stock selected",
                     "Choose a stock from the list, or record a new one.",
                     "Add a stock",
-                );
+                ) {
+                    actions::new_stock(lab, st);
+                    *dirty = true;
+                }
             });
         return;
     };
@@ -205,10 +208,10 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                     }
                     ui.horizontal_wrapped(|ui| {
                         theme::badge(ui, stock.kind.label(), Tone::Neutral);
-                        if let Some(kind) = stock.location().split(" · ").next() {
-                            if !kind.is_empty() {
-                                theme::badge(ui, kind, Tone::Neutral);
-                            }
+                        if let Some(kind) = stock.location().split(" · ").next()
+                            && !kind.is_empty()
+                        {
+                            theme::badge(ui, kind, Tone::Neutral);
                         }
                     });
 
@@ -228,7 +231,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                                     "Type",
                                     ("stock-kind", stock.id),
                                     &mut stock.kind,
-                                    &StockKind::ALL.map(|k| (k, k.label())).to_vec(),
+                                    &StockKind::ALL.map(|k| (k, k.label())),
                                 ) {
                                     *dirty = true;
                                 }

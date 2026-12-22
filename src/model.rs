@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 
 pub type Id = u64;
 
+/// Highest lab file schema this build can read and write.
+pub const SCHEMA: u32 = 1;
+
 pub fn today() -> NaiveDate {
     Local::now().date_naive()
 }
@@ -62,7 +65,7 @@ pub struct Lab {
 impl Default for Lab {
     fn default() -> Self {
         Self {
-            schema: 1,
+            schema: SCHEMA,
             name: "My lab".to_owned(),
             notebook: Vec::new(),
             protocols: Vec::new(),
@@ -110,8 +113,12 @@ impl Lab {
     pub fn expiring_soon(&self) -> usize {
         self.reagents
             .iter()
-            .filter(|r| r.expires_within(30))
+            .filter(|r| r.expires_within(30) && !r.is_expired())
             .count()
+    }
+
+    pub fn expired(&self) -> usize {
+        self.reagents.iter().filter(|r| r.is_expired()).count()
     }
 
     pub fn running_protocols(&self) -> usize {
@@ -265,6 +272,31 @@ impl Protocol {
             if run.step >= self.steps.len() {
                 self.run = None;
             }
+        }
+    }
+
+    pub fn add_step(&mut self, step: ProtocolStep) {
+        self.steps.push(step);
+        if let Some(run) = &mut self.run {
+            run.done.resize(self.steps.len(), false);
+        }
+    }
+
+    /// Keeps a run in progress pointing at the same step, or at the one that
+    /// took the removed step's place.
+    pub fn remove_step(&mut self, index: usize) {
+        if index >= self.steps.len() {
+            return;
+        }
+        self.steps.remove(index);
+        let Some(run) = &mut self.run else { return };
+        run.done.resize(self.steps.len() + 1, false);
+        run.done.remove(index);
+        if index < run.step {
+            run.step -= 1;
+        }
+        if run.step >= self.steps.len() {
+            self.run = None;
         }
     }
 
@@ -649,27 +681,38 @@ impl BenchTimer {
     }
 
     pub fn tick(&mut self, now: DateTime<Local>) -> bool {
-        if let Some(end) = self.ends_at {
-            if now >= end {
-                self.ends_at = None;
-                self.paused_secs = 0;
-                self.done = true;
-                return true;
-            }
+        if let Some(end) = self.ends_at
+            && now >= end
+        {
+            self.ends_at = None;
+            self.paused_secs = 0;
+            self.done = true;
+            return true;
         }
         false
     }
 
+    /// Extends the countdown, capped at 24 h in total.
     pub fn add_seconds(&mut self, secs: u32) {
-        self.duration_secs = (self.duration_secs + secs).min(24 * 3600);
-        if !self.is_running() && !self.done {
-            self.paused_secs = self.duration_secs;
+        let longest = self.duration_secs.saturating_add(secs).min(24 * 3600);
+        let added = longest.saturating_sub(self.duration_secs);
+        self.duration_secs += added;
+        if let Some(end) = self.ends_at {
+            self.ends_at = Some(end + chrono::Duration::seconds(added.into()));
+        } else if !self.done {
+            self.paused_secs = self.paused_secs.saturating_add(added);
         }
     }
 }
 
 // ---------------------------------------------------------------------------
 // Formatting helpers
+
+/// A stock quantity with up to two decimals and no trailing zeros.
+pub fn format_quantity(value: f32) -> String {
+    let text = format!("{value:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
 
 pub fn format_date(date: NaiveDate) -> String {
     date.format("%d %b %Y").to_string()
@@ -1119,4 +1162,116 @@ fn push_stock(lab: &mut Lab, mut stock: Stock) {
 fn push_timer(lab: &mut Lab, mut timer: BenchTimer) {
     timer.id = lab.new_id();
     lab.timers.push(timer);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paused_timer() -> BenchTimer {
+        BenchTimer {
+            duration_secs: 300,
+            paused_secs: 120,
+            ..BenchTimer::default()
+        }
+    }
+
+    #[test]
+    fn extending_a_paused_timer_adds_the_minute_once() {
+        let mut timer = paused_timer();
+        timer.add_seconds(60);
+        assert_eq!((timer.paused_secs, timer.duration_secs), (180, 360));
+    }
+
+    #[test]
+    fn extending_a_running_timer_moves_its_end() {
+        let mut timer = paused_timer();
+        let now = Local::now();
+        timer.start(now);
+        let end = timer.ends_at.unwrap();
+        timer.add_seconds(60);
+        assert_eq!((timer.ends_at.unwrap() - end).num_seconds(), 60);
+    }
+
+    #[test]
+    fn a_timer_stops_extending_at_24_hours() {
+        let mut timer = paused_timer();
+        timer.duration_secs = 24 * 3600 - 10;
+        timer.add_seconds(60);
+        assert_eq!((timer.paused_secs, timer.duration_secs), (130, 24 * 3600));
+    }
+
+    /// Three steps (ids 1, 2, 3), running on the second.
+    fn running() -> Protocol {
+        let mut protocol = Protocol::default();
+        for id in 1..=3 {
+            protocol.add_step(ProtocolStep {
+                id,
+                ..ProtocolStep::default()
+            });
+        }
+        protocol.start_run(Local::now());
+        protocol.advance_run(Local::now());
+        protocol
+    }
+
+    fn state(protocol: &Protocol) -> (u64, Vec<bool>) {
+        let done = protocol.run.as_ref().unwrap().done.clone();
+        (protocol.current_step().unwrap().id, done)
+    }
+
+    #[test]
+    fn removing_a_step_keeps_the_run_aligned() {
+        for (index, current, done) in [
+            (0, 2, vec![false, false]),
+            (1, 3, vec![true, false]),
+            (2, 2, vec![true, false]),
+        ] {
+            let mut protocol = running();
+            protocol.remove_step(index);
+            assert_eq!(state(&protocol), (current, done), "removed {index}");
+        }
+    }
+
+    #[test]
+    fn removing_the_last_remaining_step_ends_the_run() {
+        let mut protocol = running();
+        protocol.advance_run(Local::now());
+        protocol.remove_step(2);
+        assert!(protocol.run.is_none());
+    }
+
+    #[test]
+    fn a_step_added_mid_run_is_completed_like_the_others() {
+        let mut protocol = running();
+        protocol.add_step(ProtocolStep {
+            id: 4,
+            ..ProtocolStep::default()
+        });
+        assert_eq!(state(&protocol), (2, vec![true, false, false, false]));
+        protocol.advance_run(Local::now());
+        protocol.advance_run(Local::now());
+        assert_eq!(state(&protocol), (4, vec![true, true, true, false]));
+        protocol.advance_run(Local::now());
+        assert!(protocol.run.is_none());
+    }
+
+    #[test]
+    fn quantities_keep_small_values() {
+        for (value, text) in [(0.04, "0.04"), (0.25, "0.25"), (45.0, "45"), (0.3, "0.3")] {
+            assert_eq!(format_quantity(value), text);
+        }
+    }
+
+    #[test]
+    fn expired_reagents_do_not_count_as_expiring() {
+        let mut lab = Lab::default();
+        for days in [-1, 5] {
+            lab.reagents.push(Reagent {
+                expiry: Some(today() + chrono::Duration::days(days)),
+                ..Reagent::default()
+            });
+        }
+        assert_eq!((lab.expiring_soon(), lab.expired()), (1, 1));
+    }
 }

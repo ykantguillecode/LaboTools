@@ -1,6 +1,6 @@
 //! Bench timers that keep running while you do something else.
 
-use chrono::{Duration, Local};
+use chrono::Local;
 use egui::{RichText, vec2};
 
 use crate::actions;
@@ -191,7 +191,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut crate::model::Lab, st: &mut UiState, di
         let secs = st.timer_minutes * 60 + st.timer_seconds;
         if secs > 0 {
             let label = if st.timer_label.trim().is_empty() {
-                if secs % 60 == 0 {
+                if secs.is_multiple_of(60) {
                     format!("{} min timer", secs / 60)
                 } else {
                     format!("{secs} s timer")
@@ -238,15 +238,6 @@ pub fn show(ui: &mut egui::Ui, lab: &mut crate::model::Lab, st: &mut UiState, di
     }
 }
 
-fn extend(timer: &mut BenchTimer, secs: u32) {
-    timer.add_seconds(secs);
-    if let Some(end) = timer.ends_at {
-        timer.ends_at = Some(end + Duration::seconds(secs as i64));
-    } else {
-        timer.paused_secs = timer.paused_secs.saturating_add(secs);
-    }
-}
-
 fn timer_menu(
     ui: &mut egui::Ui,
     timer: &mut BenchTimer,
@@ -255,7 +246,7 @@ fn timer_menu(
 ) {
     ui.set_min_width(170.0);
     if !timer.done && ui.button("Add one minute").clicked() {
-        extend(timer, 60);
+        timer.add_seconds(60);
         *dirty = true;
         ui.close();
     }
@@ -380,7 +371,7 @@ fn timer_card(
                 }
             }
             if !timer.done && ui.small_button("+1 min").clicked() {
-                extend(timer, 60);
+                timer.add_seconds(60);
                 *dirty = true;
             }
             if ui.small_button("Reset").clicked() {

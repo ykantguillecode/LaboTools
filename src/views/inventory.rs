@@ -4,7 +4,7 @@ use egui::RichText;
 
 use crate::actions;
 use crate::app::{InventoryFilter, UiState};
-use crate::model::{Lab, Reagent, today};
+use crate::model::{Lab, Reagent, format_quantity, today};
 use crate::theme::{self, Tone};
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
@@ -108,7 +108,8 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                         } else {
                             Tone::Neutral
                         };
-                        let quantity = format!("{} {}", trim_float(reagent.quantity), reagent.unit);
+                        let quantity =
+                            format!("{} {}", format_quantity(reagent.quantity), reagent.unit);
                         let meta = if reagent.lot.trim().is_empty() {
                             reagent.location.clone()
                         } else {
@@ -161,12 +162,15 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(28, 24))
             .show(ui, |ui| {
-                theme::empty_state(
+                if theme::empty_state(
                     ui,
                     "No reagent selected",
                     "Choose a reagent from the list, or add a new lot.",
                     "Add a reagent",
-                );
+                ) {
+                    actions::new_reagent(lab, st);
+                    *dirty = true;
+                }
             });
         return;
     };
@@ -405,13 +409,5 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         } else if !open {
             st.confirm_reagent = None;
         }
-    }
-}
-
-fn trim_float(value: f32) -> String {
-    if (value.fract()).abs() < 0.001 {
-        format!("{}", value as i64)
-    } else {
-        format!("{value:.1}")
     }
 }

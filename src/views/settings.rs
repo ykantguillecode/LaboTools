@@ -1,5 +1,7 @@
 //! Preferences, data location and lab-level actions.
 
+use std::path::Path;
+
 use egui::{Margin, RichText};
 
 use crate::app::UiState;
@@ -7,7 +9,7 @@ use crate::model::{Lab, ThemeChoice};
 use crate::storage;
 use crate::theme;
 
-pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool, path: &Path) {
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -60,8 +62,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                         ui.set_width(ui.available_width());
                         ui.label(RichText::new("Data").size(13.0).color(p.text));
                         ui.add_space(6.0);
-                        let path = storage::data_path();
-                        let shown = storage::short_path(&path);
+                        let shown = storage::short_path(path);
                         ui.label(
                             RichText::new(shown)
                                 .size(11.5)
@@ -92,6 +93,32 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                                 st.load_example_confirm = true;
                             }
                         });
+                    });
+
+                    ui.add_space(12.0);
+
+                    theme::card(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new("Backups").size(13.0).color(p.text));
+                        ui.add_space(6.0);
+                        let backups = storage::backups(path);
+                        if backups.is_empty() {
+                            theme::caption(ui, "No backups yet.");
+                        }
+                        for backup in backups {
+                            ui.horizontal(|ui| {
+                                let name = backup.file_name().unwrap_or_default();
+                                ui.label(
+                                    RichText::new(name.to_string_lossy())
+                                        .size(11.5)
+                                        .monospace()
+                                        .color(p.text),
+                                );
+                                if ui.small_button("Restore").clicked() {
+                                    st.restore_confirm = Some(backup.clone());
+                                }
+                            });
+                        }
                     });
 
                     ui.add_space(12.0);
@@ -135,24 +162,11 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             "reset-lab",
             &mut open,
             "Clear all lab data?",
-            "Every notebook entry, protocol, culture, reagent, stock and timer will be removed from this lab file. Backups on disk are not touched.",
+            "Every notebook entry, protocol, culture, reagent, stock and timer will be removed from this lab file. A backup is written first.",
             "Clear all data",
         ) {
-            let name = lab.name.clone();
-            let settings = lab.settings.clone();
-            *lab = Lab {
-                name,
-                settings,
-                ..Lab::default()
-            };
-            st.selected_note = None;
-            st.selected_protocol = None;
-            st.selected_culture = None;
-            st.selected_reagent = None;
-            st.selected_stock = None;
-            st.notify("Lab data cleared");
+            st.clear_data = true;
             st.reset_confirm = false;
-            *dirty = true;
         } else if !open {
             st.reset_confirm = false;
         }
