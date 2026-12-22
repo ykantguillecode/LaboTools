@@ -24,6 +24,7 @@ impl State {
 
     pub fn clear_selection(&mut self) {
         self.selected = None;
+        self.confirm_delete = None;
     }
 }
 

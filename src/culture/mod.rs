@@ -65,6 +65,7 @@ impl State {
     pub fn clear_selection(&mut self) {
         self.selected = None;
         self.selected_batch = None;
+        self.dialog = None;
     }
 }
 

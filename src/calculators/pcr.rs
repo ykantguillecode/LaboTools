@@ -39,21 +39,25 @@ impl Default for Pcr {
 }
 
 impl Pcr {
-    fn components(&self) -> [f64; 6] {
+    fn components(&self) -> [(&'static str, f64); 6] {
         [
-            self.buffer,
-            self.dntp,
-            self.forward,
-            self.reverse,
-            self.template,
-            self.polymerase,
+            ("Buffer", self.buffer),
+            ("dNTP mix", self.dntp),
+            ("Forward primer", self.forward),
+            ("Reverse primer", self.reverse),
+            ("Template", self.template),
+            ("Polymerase", self.polymerase),
         ]
+    }
+
+    fn volumes(&self) -> [f64; 6] {
+        self.components().map(|(_, volume)| volume)
     }
 
     fn error(&self) -> Option<&'static str> {
         let valid = positive(&[self.total_volume])
             && non_negative(&[self.overage_percent])
-            && non_negative(&self.components());
+            && non_negative(&self.volumes());
         (!valid).then_some(
             "Volumes and overage cannot be negative; the reaction volume must be above zero.",
         )
@@ -68,7 +72,7 @@ impl Pcr {
         if self.error().is_some() {
             return f64::NAN;
         }
-        snap(self.total_volume - self.components().iter().sum::<f64>())
+        snap(self.total_volume - self.volumes().iter().sum::<f64>())
     }
 
     /// µL of master mix in all.
@@ -81,21 +85,12 @@ impl Pcr {
 
     /// Each component with its µL per reaction and in the master mix.
     fn rows(&self) -> [(&'static str, f64, f64); 7] {
-        let names = [
-            "Buffer",
-            "dNTP mix",
-            "Forward primer",
-            "Reverse primer",
-            "Template",
-            "Polymerase",
-            "Water",
-        ];
         let valid = self.error().is_none();
         let [a, b, c, d, e, f] = self.components();
-        let volumes = [a, b, c, d, e, f, self.water()];
-        std::array::from_fn(|i| {
-            let volume = if valid { volumes[i] } else { f64::NAN };
-            (names[i], volume, volume * self.scale())
+        let components = [a, b, c, d, e, f, ("Water", self.water())];
+        components.map(|(name, volume)| {
+            let volume = if valid { volume } else { f64::NAN };
+            (name, volume, volume * self.scale())
         })
     }
 

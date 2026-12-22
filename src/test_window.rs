@@ -23,14 +23,25 @@ pub(crate) fn app_at(path: &Path) -> LabTools {
     LabTools::for_test(path, false)
 }
 
-/// A window of `size` on the lab at `path`.
-pub(crate) fn open_sized(path: PathBuf, size: egui::Vec2) -> H<'static> {
-    let app = app_at(&path);
+fn window(app: LabTools, size: egui::Vec2) -> H<'static> {
     let mut h = Harness::builder()
         .with_size(size)
-        .build_ui_state(move |ui, app: &mut LabTools| app.ui_root(ui), app);
+        .build_ui_state(|ui, app: &mut LabTools| app.ui_root(ui), app);
     h.run_steps(4);
     h
+}
+
+/// A scratch path no other window has: a shared one would open all but one
+/// read-only, and clearing it would pull the folder from under the rest.
+fn unique(tag: &str) -> PathBuf {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    scratch(&format!("{tag}-{n}"))
+}
+
+/// A window of `size` on the lab at `path`.
+pub(crate) fn open_sized(path: PathBuf, size: egui::Vec2) -> H<'static> {
+    window(app_at(&path), size)
 }
 
 pub(crate) fn open(path: PathBuf) -> H<'static> {
@@ -39,18 +50,7 @@ pub(crate) fn open(path: PathBuf) -> H<'static> {
 
 /// A window with no data file behind it: nothing here is saved.
 pub(crate) fn headless() -> H<'static> {
-    // One per window: a shared path would open all but one read-only.
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let unused = scratch(&format!("unused-{n}"));
-    let mut h = Harness::builder()
-        .with_size(vec2(1400.0, 1000.0))
-        .build_ui_state(
-            move |ui, app: &mut LabTools| app.ui_root(ui),
-            app_at(&unused),
-        );
-    h.run_steps(4);
-    h
+    open(unique("unused"))
 }
 
 pub(crate) fn exists(h: &H<'_>, label: &str) -> bool {
@@ -109,10 +109,8 @@ pub(crate) fn settle(h: &mut H<'_>) {
 
 /// A window on the example lab, which has no file.
 pub(crate) fn demo_window() -> H<'static> {
-    let app = LabTools::for_test(&scratch("demo"), true);
-    let mut h = Harness::builder()
-        .with_size(vec2(1400.0, 1000.0))
-        .build_ui_state(|ui, app: &mut LabTools| app.ui_root(ui), app);
-    h.run_steps(4);
-    h
+    window(
+        LabTools::for_test(&unique("demo"), true),
+        vec2(1400.0, 1000.0),
+    )
 }

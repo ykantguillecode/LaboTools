@@ -208,5 +208,6 @@ impl UiState {
         self.plates.clear_selection();
         self.stocks.clear_selection();
         self.inventory.clear_selection();
+        self.timers.clear_selection();
     }
 }

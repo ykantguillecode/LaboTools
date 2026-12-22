@@ -37,6 +37,10 @@ impl State {
     pub fn modal_open(&self) -> bool {
         self.confirm_remove.is_some()
     }
+
+    pub fn clear_selection(&mut self) {
+        self.confirm_remove = None;
+    }
 }
 
 /// Adds a countdown and starts it.
@@ -142,10 +146,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                         st.timers.label.trim().to_owned()
                     };
                     start(lab, label, secs, now);
-                    st.timers.label.clear();
-                    st.timers.minutes = 5;
-                    st.timers.seconds = 0;
-                    st.timers.form = false;
+                    st.timers = State::default();
                     *dirty = true;
                 }
                 if ui.button("Cancel").clicked() {

@@ -21,7 +21,7 @@ const INSPECTOR_WIDTH: f32 = 220.0;
 #[derive(Default)]
 pub struct State {
     selected: Option<Id>,
-    pub editor: PlateUi,
+    editor: PlateUi,
     confirm_delete: Option<Id>,
 }
 
@@ -33,6 +33,7 @@ impl State {
     pub fn clear_selection(&mut self) {
         self.selected = None;
         self.editor = PlateUi::default();
+        self.confirm_delete = None;
     }
 }
 
@@ -288,12 +289,10 @@ fn properties(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty:
                 if before != plate.note_id {
                     *dirty = true;
                 }
-                if plate.note_id.is_some() && ui.link("Open entry").clicked() {
-                    if let Some(note) = plate.note_id {
-                        notebook::open(st, note);
-                    }
-                    st.search.clear();
-                    st.notebook.status = None;
+                if let Some(note) = plate.note_id
+                    && ui.link("Open entry").clicked()
+                {
+                    notebook::open_unfiltered(st, note);
                 }
             });
         });

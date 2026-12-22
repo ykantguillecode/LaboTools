@@ -21,7 +21,7 @@ pub enum InventoryFilter {
 /// Never saved.
 #[derive(Default)]
 pub struct State {
-    pub selected: Option<Id>,
+    selected: Option<Id>,
     filter: InventoryFilter,
     confirm_delete: Option<Id>,
 }
@@ -33,6 +33,7 @@ impl State {
 
     pub fn clear_selection(&mut self) {
         self.selected = None;
+        self.confirm_delete = None;
     }
 }
 

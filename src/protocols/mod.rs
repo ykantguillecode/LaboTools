@@ -17,7 +17,7 @@ use crate::widgets;
 /// Never saved.
 #[derive(Default)]
 pub struct State {
-    pub selected: Option<Id>,
+    selected: Option<Id>,
     /// The protocol whose steps are shown as inputs rather than as text.
     editing_steps: Option<Id>,
     confirm_delete: Option<Id>,
@@ -31,6 +31,7 @@ impl State {
     pub fn clear_selection(&mut self) {
         self.selected = None;
         self.editing_steps = None;
+        self.confirm_delete = None;
     }
 }
 

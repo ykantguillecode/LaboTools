@@ -1023,6 +1023,29 @@ mod tests {
     }
 
     #[test]
+    fn replacing_the_lab_drops_pending_delete_dialogs() {
+        let mut h = open(scratch("replace"));
+        h.state_mut().load_example();
+        h.run_steps(3);
+
+        keys(&mut h, Key::Num2);
+        h.get_by_label("HeLa passage P14").click_secondary();
+        h.run_steps(4);
+        click(&mut h, "Delete entry", 0);
+        assert!(exists(&h, "Delete this entry?"));
+        h.state_mut().load_example();
+        h.run_steps(3);
+        assert!(!exists(&h, "Delete this entry?"));
+
+        keys(&mut h, Key::Num8);
+        click(&mut h, "Remove", 0);
+        assert!(exists(&h, "Remove this timer?"));
+        h.state_mut().clear_data();
+        h.run_steps(3);
+        assert!(!h.state().state.modal_open());
+    }
+
+    #[test]
     fn every_screen_renders() {
         let mut h = demo_window();
         for (key, shown) in [

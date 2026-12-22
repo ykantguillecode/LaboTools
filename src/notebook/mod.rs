@@ -23,8 +23,8 @@ fn status_tone(status: NoteStatus) -> Tone {
 /// Never saved.
 #[derive(Default)]
 pub struct State {
-    pub selected: Option<Id>,
-    pub status: Option<NoteStatus>,
+    selected: Option<Id>,
+    status: Option<NoteStatus>,
     confirm_delete: Option<Id>,
 }
 
@@ -35,12 +35,20 @@ impl State {
 
     pub fn clear_selection(&mut self) {
         self.selected = None;
+        self.confirm_delete = None;
     }
 }
 
 pub fn open(st: &mut UiState, id: Id) {
     st.view = View::Notebook;
     st.notebook.selected = Some(id);
+}
+
+/// Opens `id` with no search or status filter hiding it from the list.
+pub fn open_unfiltered(st: &mut UiState, id: Id) {
+    open(st, id);
+    st.search.clear();
+    st.notebook.status = None;
 }
 
 pub fn create(lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
@@ -272,11 +280,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         if confirmed {
             lab.delete_note(delete_id);
             if st.notebook.selected == Some(delete_id) {
-                st.notebook.selected = lab
-                    .notebook
-                    .iter()
-                    .max_by_key(|n| (n.date, n.created))
-                    .map(|n| n.id);
+                st.notebook.selected = None;
             }
             *dirty = true;
         }
