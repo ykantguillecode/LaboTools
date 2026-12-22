@@ -3,13 +3,13 @@
 use chrono::Local;
 use egui::{Margin, RichText};
 
+use crate::actions;
+use crate::app::{UiState, View};
 use crate::model::{
-    CultureStatus, Lab, NoteStatus, format_date, format_duration, relative_days, short_date,
-    today, weekday_name,
+    CultureStatus, Lab, NoteStatus, format_date, format_duration, relative_days, short_date, today,
+    weekday_name,
 };
 use crate::theme::{self, Tone};
-use crate::app::{UiState, View};
-use crate::actions;
 
 #[derive(Clone, Copy)]
 enum Target {
@@ -147,11 +147,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                     theme::cap_content(ui, 1120.0);
 
                     let alerts = collect_alerts(lab);
-                    let subtitle = format!(
-                        "{} · {}",
-                        weekday_name(today()),
-                        format_date(today())
-                    );
+                    let subtitle = format!("{} · {}", weekday_name(today()), format_date(today()));
                     theme::page_header(ui, "Overview", &subtitle, |ui| {
                         if theme::primary_button(ui, "New entry").clicked() {
                             actions::new_note(lab, st);
@@ -191,7 +187,9 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                         });
                     }
 
-                    if lab.cultures.is_empty() || lab.protocols.is_empty() || lab.reagents.is_empty()
+                    if lab.cultures.is_empty()
+                        || lab.protocols.is_empty()
+                        || lab.reagents.is_empty()
                     {
                         ui.add_space(16.0);
                         gaps(ui, lab, st, dirty);
@@ -247,14 +245,22 @@ fn stats(ui: &mut egui::Ui, lab: &Lab) {
             &reagent_count,
             "Reagents",
             &reagent_note,
-            if low + expiring > 0 { Tone::Warn } else { Tone::Neutral },
+            if low + expiring > 0 {
+                Tone::Warn
+            } else {
+                Tone::Neutral
+            },
         );
         theme::stat(
             &mut cols[2],
             &protocol_count,
             "Protocols",
             &protocol_note,
-            if running > 0 { Tone::Accent } else { Tone::Neutral },
+            if running > 0 {
+                Tone::Accent
+            } else {
+                Tone::Neutral
+            },
         );
         theme::stat(
             &mut cols[3],
@@ -360,7 +366,11 @@ fn bench_card(ui: &mut egui::Ui, lab: &Lab, st: &mut UiState) {
                 any = true;
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(timer.display_label()).size(12.5).color(p.text));
+                        ui.label(
+                            RichText::new(timer.display_label())
+                                .size(12.5)
+                                .color(p.text),
+                        );
                         ui.label(
                             RichText::new(if timer.done {
                                 "finished".to_owned()
@@ -368,7 +378,11 @@ fn bench_card(ui: &mut egui::Ui, lab: &Lab, st: &mut UiState) {
                                 format!("{} left", format_duration(timer.remaining_secs(now)))
                             })
                             .size(10.5)
-                            .color(if timer.done { p.warn } else { p.muted }),
+                            .color(if timer.done {
+                                p.warn
+                            } else {
+                                p.muted
+                            }),
                         );
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -471,11 +485,7 @@ fn recent_card(ui: &mut egui::Ui, lab: &Lab, st: &mut UiState) {
         }
 
         for note in notes.into_iter().take(4) {
-            let meta = format!(
-                "{} · {}",
-                short_date(note.date),
-                note.status.label()
-            );
+            let meta = format!("{} · {}", short_date(note.date), note.status.label());
             if theme::list_item(
                 ui,
                 ("recent", note.id),
@@ -523,7 +533,11 @@ fn gaps(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     }
 
     theme::soft_panel(ui, |ui| {
-        ui.label(RichText::new("Fill in the rest of the bench").size(13.0).color(p.text));
+        ui.label(
+            RichText::new("Fill in the rest of the bench")
+                .size(13.0)
+                .color(p.text),
+        );
         ui.add_space(6.0);
         for (title, body, kind) in items {
             ui.horizontal(|ui| {
@@ -580,12 +594,7 @@ fn onboarding(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState) {
         ];
         for (number, title, body) in rows {
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(number)
-                        .size(11.0)
-                        .monospace()
-                        .color(p.muted),
-                );
+                ui.label(RichText::new(number).size(11.0).monospace().color(p.muted));
                 ui.add_space(4.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new(title).size(12.5).color(p.text));

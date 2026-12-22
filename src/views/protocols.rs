@@ -3,10 +3,10 @@
 use chrono::Local;
 use egui::{RichText, vec2};
 
+use crate::actions;
+use crate::app::UiState;
 use crate::model::{Lab, Protocol, ProtocolStep, format_duration};
 use crate::theme::{self, Tone};
-use crate::app::UiState;
-use crate::actions;
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     if st
@@ -16,11 +16,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         st.selected_protocol = None;
     }
     if st.selected_protocol.is_none() {
-        st.selected_protocol = lab
-            .protocols
-            .iter()
-            .max_by_key(|p| p.updated)
-            .map(|p| p.id);
+        st.selected_protocol = lab.protocols.iter().max_by_key(|p| p.updated).map(|p| p.id);
     }
 
     let mut wanted = st.selected_protocol;
@@ -474,7 +470,9 @@ fn run_panel(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let enabled = !protocol.steps.is_empty();
                     let button = egui::Button::new(
-                        RichText::new("Start protocol").size(12.5).color(p.on_accent),
+                        RichText::new("Start protocol")
+                            .size(12.5)
+                            .color(p.on_accent),
                     )
                     .fill(p.accent)
                     .min_size(vec2(0.0, 28.0));
@@ -507,8 +505,16 @@ fn run_panel(
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
-                    theme::badge(ui, &format!("Step {} of {}", step_index + 1, step_count.max(1)), Tone::Accent);
-                    theme::badge(ui, &format!("{} total", format_duration(elapsed_total)), Tone::Neutral);
+                    theme::badge(
+                        ui,
+                        &format!("Step {} of {}", step_index + 1, step_count.max(1)),
+                        Tone::Accent,
+                    );
+                    theme::badge(
+                        ui,
+                        &format!("{} total", format_duration(elapsed_total)),
+                        Tone::Neutral,
+                    );
                 });
                 ui.add_space(4.0);
                 ui.label(
@@ -550,17 +556,15 @@ fn run_panel(
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let last = step_index + 1 >= step_count;
-            if theme::primary_button(ui, if last { "Finish protocol" } else { "Next step" }).clicked()
+            if theme::primary_button(ui, if last { "Finish protocol" } else { "Next step" })
+                .clicked()
             {
                 protocol.advance_run(now);
                 protocol.updated = now;
                 *dirty = true;
             }
             if ui.button("Start step timer").clicked() && step_minutes > 0 {
-                *timer_request = Some((
-                    step_title.clone(),
-                    step_minutes.saturating_mul(60),
-                ));
+                *timer_request = Some((step_title.clone(), step_minutes.saturating_mul(60)));
             }
             if ui.button("Stop run").clicked() {
                 protocol.run = None;

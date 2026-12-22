@@ -2,10 +2,10 @@
 
 use egui::{Margin, RichText};
 
+use crate::app::UiState;
 use crate::model::{Lab, ThemeChoice};
 use crate::storage;
 use crate::theme;
-use crate::app::UiState;
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     egui::ScrollArea::vertical()
@@ -157,5 +157,4 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             st.reset_confirm = false;
         }
     }
-
 }

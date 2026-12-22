@@ -139,9 +139,10 @@ fn install_fonts(ctx: &Context) {
         ("inter-medium", INTER_MEDIUM),
         ("inter-semibold", INTER_SEMIBOLD),
     ] {
-        fonts
-            .font_data
-            .insert(name.to_owned(), Arc::new(egui::FontData::from_static(bytes)));
+        fonts.font_data.insert(
+            name.to_owned(),
+            Arc::new(egui::FontData::from_static(bytes)),
+        );
     }
 
     // Keep egui's own faces behind Inter so any glyph Inter lacks still draws.
@@ -246,9 +247,18 @@ fn dark_theme(style: &mut Style, dark: bool) {
     style.text_styles = [
         (TextStyle::Heading, display(21.0)),
         (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
-        (TextStyle::Button, FontId::new(13.5, FontFamily::Proportional)),
-        (TextStyle::Small, FontId::new(11.0, FontFamily::Proportional)),
-        (TextStyle::Monospace, FontId::new(12.5, FontFamily::Monospace)),
+        (
+            TextStyle::Button,
+            FontId::new(13.5, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Small,
+            FontId::new(11.0, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Monospace,
+            FontId::new(12.5, FontFamily::Monospace),
+        ),
     ]
     .into();
 }
@@ -453,7 +463,11 @@ pub fn date_input(
         }
     }
     if !trimmed.is_empty() && parsed.is_none() {
-        ui.label(RichText::new("Use the format YYYY-MM-DD.").size(10.5).color(p.bad));
+        ui.label(
+            RichText::new("Use the format YYYY-MM-DD.")
+                .size(10.5)
+                .color(p.bad),
+        );
     } else if !focused && !row_changed {
         buf = value
             .map(|d| d.format("%Y-%m-%d").to_string())
@@ -528,11 +542,7 @@ pub fn stat(ui: &mut Ui, value: &str, label: &str, note: &str, note_tone: Tone) 
             ui.label(RichText::new(value).size(23.0).monospace().color(p.text));
             ui.label(RichText::new(label).size(12.0).color(p.text));
             if !note.is_empty() {
-                ui.label(
-                    RichText::new(note)
-                        .size(10.8)
-                        .color(tone_fg(&p, note_tone)),
-                );
+                ui.label(RichText::new(note).size(10.8).color(tone_fg(&p, note_tone)));
             }
         });
 }
@@ -569,22 +579,17 @@ pub fn confirm(
         ui.add_space(4.0);
         ui.label(RichText::new(body).size(12.5).color(p.muted));
         ui.add_space(14.0);
-        ui.with_layout(
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                let action_button = egui::Button::new(
-                    RichText::new(action).size(12.5).color(p.on_bad),
-                )
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let action_button = egui::Button::new(RichText::new(action).size(12.5).color(p.on_bad))
                 .fill(p.bad)
                 .min_size(vec2(0.0, 28.0));
-                if ui.add(action_button).clicked() {
-                    confirmed = true;
-                }
-                if ui.button("Cancel").clicked() {
-                    *open = false;
-                }
-            },
-        );
+            if ui.add(action_button).clicked() {
+                confirmed = true;
+            }
+            if ui.button("Cancel").clicked() {
+                *open = false;
+            }
+        });
     });
     if modal.should_close() {
         *open = false;
@@ -619,9 +624,7 @@ pub fn list_item(
     let response = ui
         .interact(rect, ui.scope_id().with(("item", salt)), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, true, selected, title)
-    });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, title));
 
     let bg = if selected {
         p.accent_soft
@@ -680,9 +683,7 @@ pub fn list_item(
         );
     }
 
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, title.as_str())
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title.as_str()));
     response
 }
 
@@ -719,7 +720,12 @@ pub fn elide(ui: &Ui, text: &str, font: &FontId, max_width: f32) -> String {
     }
 }
 
-pub fn nav_item(ui: &mut Ui, label: &str, shortcut: Option<&str>, selected: bool) -> egui::Response {
+pub fn nav_item(
+    ui: &mut Ui,
+    label: &str,
+    shortcut: Option<&str>,
+    selected: bool,
+) -> egui::Response {
     let p = palette(ui);
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 29.0), Sense::hover());
@@ -728,14 +734,17 @@ pub fn nav_item(ui: &mut Ui, label: &str, shortcut: Option<&str>, selected: bool
         .on_hover_cursor(egui::CursorIcon::PointingHand);
 
     if selected {
-        ui.painter().rect_filled(rect, CornerRadius::same(5), p.accent_soft);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(5), p.accent_soft);
         let bar = egui::Rect::from_min_size(
             rect.left_top() + vec2(0.0, 7.0),
             vec2(2.0, rect.height() - 14.0),
         );
-        ui.painter().rect_filled(bar, CornerRadius::same(1), p.accent);
+        ui.painter()
+            .rect_filled(bar, CornerRadius::same(1), p.accent);
     } else if response.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(5), p.hover);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(5), p.hover);
     }
     if response.has_focus() {
         ui.painter().rect_stroke(
@@ -763,9 +772,7 @@ pub fn nav_item(ui: &mut Ui, label: &str, shortcut: Option<&str>, selected: bool
             p.muted,
         );
     }
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, label)
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     response
 }
 
@@ -779,11 +786,11 @@ pub fn tabs<T: Copy + PartialEq>(ui: &mut Ui, current: &mut T, items: &[(T, &str
         for (value, label) in items {
             let selected = *current == *value;
             let response = ui.add(
-                egui::Button::new(
-                    RichText::new(*label)
-                        .size(12.5)
-                        .color(if selected { p.on_accent } else { p.muted }),
-                )
+                egui::Button::new(RichText::new(*label).size(12.5).color(if selected {
+                    p.on_accent
+                } else {
+                    p.muted
+                }))
                 .fill(if selected { p.accent } else { p.faint })
                 .stroke(Stroke::NONE)
                 .selected(selected)
@@ -797,4 +804,3 @@ pub fn tabs<T: Copy + PartialEq>(ui: &mut Ui, current: &mut T, items: &[(T, &str
     });
     changed
 }
-

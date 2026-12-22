@@ -99,4 +99,3 @@ pub fn add_timer(lab: &mut Lab, label: impl Into<String>, secs: u32) -> u64 {
     });
     id
 }
-

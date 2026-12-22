@@ -2,10 +2,10 @@
 
 use egui::{Margin, RichText};
 
+use crate::actions;
+use crate::app::UiState;
 use crate::model::{Lab, Note, NoteStatus, short_date};
 use crate::theme::{self, Tone};
-use crate::app::UiState;
-use crate::actions;
 
 fn status_tone(status: NoteStatus) -> Tone {
     match status {
@@ -241,9 +241,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                                 "Status",
                                 ("note-status", note.id),
                                 &mut note.status,
-                                &NoteStatus::ALL
-                                    .map(|s| (s, s.label()))
-                                    .to_vec(),
+                                &NoteStatus::ALL.map(|s| (s, s.label())).to_vec(),
                             ) {
                                 *dirty = true;
                             }
@@ -299,7 +297,12 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                     if !note.tags.trim().is_empty() {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
-                            for tag in note.tags.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+                            for tag in note
+                                .tags
+                                .split(',')
+                                .map(str::trim)
+                                .filter(|t| !t.is_empty())
+                            {
                                 theme::badge(ui, tag, Tone::Neutral);
                             }
                         });
@@ -340,14 +343,11 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                                 note.created.format("%H:%M")
                             ),
                         );
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                if theme::danger_button(ui, "Delete entry").clicked() {
-                                    delete_requested = true;
-                                }
-                            },
-                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if theme::danger_button(ui, "Delete entry").clicked() {
+                                delete_requested = true;
+                            }
+                        });
                     });
                 });
         });
@@ -383,5 +383,4 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             st.confirm_note = None;
         }
     }
-
 }

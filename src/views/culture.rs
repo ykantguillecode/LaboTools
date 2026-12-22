@@ -4,9 +4,9 @@ use chrono::Local;
 use egui::{RichText, vec2};
 
 use crate::actions;
+use crate::app::UiState;
 use crate::model::{Culture, CultureStatus, Lab, Note, NoteStatus, today};
 use crate::theme::{self, Tone};
-use crate::app::UiState;
 
 #[derive(Clone, Debug)]
 pub struct PassageDraft {
@@ -498,8 +498,10 @@ fn passage_modal(
                     .into_iter()
                     .map(|n| (n, format!("1:{n}")))
                     .collect();
-                let options: Vec<(u32, &str)> =
-                    ratios.iter().map(|(n, label)| (*n, label.as_str())).collect();
+                let options: Vec<(u32, &str)> = ratios
+                    .iter()
+                    .map(|(n, label)| (*n, label.as_str()))
+                    .collect();
                 if theme::combo(
                     ui,
                     "Split ratio",
@@ -523,7 +525,9 @@ fn passage_modal(
             if ui
                 .add(
                     egui::Button::new(
-                        RichText::new("Record passage").size(12.5).color(p.on_accent),
+                        RichText::new("Record passage")
+                            .size(12.5)
+                            .color(p.on_accent),
                     )
                     .fill(p.accent)
                     .min_size(vec2(0.0, 28.0)),

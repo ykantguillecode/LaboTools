@@ -2,9 +2,9 @@
 
 use egui::{RichText, vec2};
 
+use crate::app::UiState;
 use crate::model::Lab;
 use crate::theme;
-use crate::app::UiState;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CalcTab {
@@ -223,10 +223,8 @@ pub enum CentrifugeMode {
 }
 
 impl CentrifugeMode {
-    const ALL: [(Self, &'static str); 2] = [
-        (Self::RpmToRcf, "RPM → RCF"),
-        (Self::RcfToRpm, "RCF → RPM"),
-    ];
+    const ALL: [(Self, &'static str); 2] =
+        [(Self::RpmToRcf, "RPM → RCF"), (Self::RcfToRpm, "RCF → RPM")];
 }
 
 #[derive(Clone, Debug)]
@@ -314,7 +312,11 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         });
 }
 
-fn layout(ui: &mut egui::Ui, inputs: impl FnOnce(&mut egui::Ui), results: impl FnOnce(&mut egui::Ui)) {
+fn layout(
+    ui: &mut egui::Ui,
+    inputs: impl FnOnce(&mut egui::Ui),
+    results: impl FnOnce(&mut egui::Ui),
+) {
     if ui.available_width() < 660.0 {
         inputs(ui);
         ui.add_space(12.0);
@@ -337,13 +339,7 @@ fn input_card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
-fn number(
-    ui: &mut egui::Ui,
-    label: &str,
-    value: &mut f64,
-    speed: f64,
-    suffix: &str,
-) -> bool {
+fn number(ui: &mut egui::Ui, label: &str, value: &mut f64, speed: f64, suffix: &str) -> bool {
     let mut changed = false;
     theme::field(ui, label, |ui| {
         changed = ui
@@ -380,15 +376,13 @@ fn result_card(
             if number.clicked() {
                 ui.ctx().copy_text(copyable.clone());
             }
-            number
-                .on_hover_text("Click to copy")
-                .context_menu(|ui| {
-                    ui.set_min_width(150.0);
-                    if ui.button("Copy value").clicked() {
-                        ui.ctx().copy_text(copyable.clone());
-                        ui.close();
-                    }
-                });
+            number.on_hover_text("Click to copy").context_menu(|ui| {
+                ui.set_min_width(150.0);
+                if ui.button("Copy value").clicked() {
+                    ui.ctx().copy_text(copyable.clone());
+                    ui.close();
+                }
+            });
             ui.label(RichText::new(unit).size(12.0).color(p.muted));
         });
         ui.add_space(8.0);
@@ -436,10 +430,17 @@ fn molarity(ui: &mut egui::Ui, state: &mut Molarity) {
                 fmt(mass_mg, 2),
                 "mg",
                 &[
-                    ("In grams".to_owned(), format!("{} g", fmt(mass_mg / 1000.0, 4))),
+                    (
+                        "In grams".to_owned(),
+                        format!("{} g", fmt(mass_mg / 1000.0, 4)),
+                    ),
                     (
                         "Solution".to_owned(),
-                        format!("{} mL at {} M", fmt(state.volume_ml, 1), fmt(state.molarity, 4)),
+                        format!(
+                            "{} mL at {} M",
+                            fmt(state.volume_ml, 1),
+                            fmt(state.molarity, 4)
+                        ),
                     ),
                 ],
                 Some("Dissolve in about 80% of the final volume, then top up to the mark."),
@@ -477,10 +478,17 @@ fn dilution(ui: &mut egui::Ui, state: &mut Dilution) {
             result_card(
                 ui,
                 "Stock to add",
-                if valid { fmt(v1 * 1000.0, 1) } else { "—".to_owned() },
+                if valid {
+                    fmt(v1 * 1000.0, 1)
+                } else {
+                    "—".to_owned()
+                },
                 "µL",
                 &[
-                    ("Diluent".to_owned(), format!("{} mL", fmt(diluent.max(0.0), 2))),
+                    (
+                        "Diluent".to_owned(),
+                        format!("{} mL", fmt(diluent.max(0.0), 2)),
+                    ),
                     ("Dilution factor".to_owned(), format!("{}×", fmt(factor, 2))),
                 ],
                 if valid {
@@ -564,7 +572,10 @@ fn primer(ui: &mut egui::Ui, state: &mut Primer) {
                             .hint_text("ACGT…"),
                     );
                 });
-                theme::caption(ui, "Wallace rule and the GC formula are estimates; confirm with your polymerase's calculator.");
+                theme::caption(
+                    ui,
+                    "Wallace rule and the GC formula are estimates; confirm with your polymerase's calculator.",
+                );
             });
         },
         move |ui| {
@@ -581,10 +592,7 @@ fn primer(ui: &mut egui::Ui, state: &mut Primer) {
                 .any(|c| !matches!(c, 'A' | 'C' | 'G' | 'T' | 'U' | 'N'));
             let length = seq.len();
             let gc = seq.chars().filter(|c| matches!(c, 'G' | 'C')).count();
-            let at = seq
-                .chars()
-                .filter(|c| matches!(c, 'A' | 'T' | 'U'))
-                .count();
+            let at = seq.chars().filter(|c| matches!(c, 'A' | 'T' | 'U')).count();
             let wallace = 2.0 * at as f64 + 4.0 * gc as f64;
             let gc_formula = if length > 0 {
                 64.9 + 41.0 * (gc as f64 - 16.4) / length as f64
@@ -630,7 +638,11 @@ fn pcr(ui: &mut egui::Ui, state: &mut Pcr) {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(120.0);
-                        ui.label(RichText::new("Reactions").size(11.0).color(theme::palette(ui).muted));
+                        ui.label(
+                            RichText::new("Reactions")
+                                .size(11.0)
+                                .color(theme::palette(ui).muted),
+                        );
                         ui.add(egui::DragValue::new(&mut state.reactions).range(1..=384));
                     });
                     ui.add_space(8.0);
@@ -645,7 +657,11 @@ fn pcr(ui: &mut egui::Ui, state: &mut Pcr) {
                     });
                 });
                 ui.add_space(8.0);
-                ui.label(RichText::new("Per reaction").size(11.0).color(theme::palette(ui).muted));
+                ui.label(
+                    RichText::new("Per reaction")
+                        .size(11.0)
+                        .color(theme::palette(ui).muted),
+                );
                 number(ui, "Buffer", &mut state.buffer, 0.1, " µL");
                 number(ui, "dNTP mix", &mut state.dntp, 0.05, " µL");
                 number(ui, "Forward primer", &mut state.forward, 0.05, " µL");
@@ -655,7 +671,10 @@ fn pcr(ui: &mut egui::Ui, state: &mut Pcr) {
                 let water = state.water();
                 theme::caption(
                     ui,
-                    &format!("Water fills the remainder: {} µL per reaction.", fmt(water, 2)),
+                    &format!(
+                        "Water fills the remainder: {} µL per reaction.",
+                        fmt(water, 2)
+                    ),
                 );
             });
         },
@@ -746,8 +765,20 @@ fn seeding(ui: &mut egui::Ui, state: &mut Seeding) {
         ui,
         |ui| {
             input_card(ui, "Seeding", |ui| {
-                number(ui, "Cell concentration", &mut state.cells_per_ml, 10_000.0, " cells/mL");
-                number(ui, "Cells per well", &mut state.cells_per_well, 1_000.0, " cells");
+                number(
+                    ui,
+                    "Cell concentration",
+                    &mut state.cells_per_ml,
+                    10_000.0,
+                    " cells/mL",
+                );
+                number(
+                    ui,
+                    "Cells per well",
+                    &mut state.cells_per_well,
+                    1_000.0,
+                    " cells",
+                );
                 theme::field(ui, "Wells", |ui| {
                     ui.add(
                         egui::DragValue::new(&mut state.wells)
@@ -782,16 +813,27 @@ fn seeding(ui: &mut egui::Ui, state: &mut Seeding) {
                 },
                 "µL",
                 &[
-                    ("Medium per well".to_owned(), format!("{} mL", fmt(medium_per_well.max(0.0), 2))),
+                    (
+                        "Medium per well".to_owned(),
+                        format!("{} mL", fmt(medium_per_well.max(0.0), 2)),
+                    ),
                     ("Total cells".to_owned(), format!("{}", fmt(total_cells, 0))),
-                    ("Total suspension".to_owned(), format!("{} mL", fmt(total_suspension, 2))),
+                    (
+                        "Total suspension".to_owned(),
+                        format!("{} mL", fmt(total_suspension, 2)),
+                    ),
                     (
                         "Total medium".to_owned(),
-                        format!("{} mL", fmt((medium_per_well.max(0.0)) * state.wells as f64, 2)),
+                        format!(
+                            "{} mL",
+                            fmt((medium_per_well.max(0.0)) * state.wells as f64, 2)
+                        ),
                     ),
                 ],
                 if medium_per_well < 0.0 {
-                    Some("The suspension alone exceeds the well volume. Concentrate the cells first.")
+                    Some(
+                        "The suspension alone exceeds the well volume. Concentrate the cells first.",
+                    )
                 } else {
                     Some("Pipette the suspension into the medium and mix by gentle rocking.")
                 },
@@ -814,10 +856,19 @@ fn centrifuge(ui: &mut egui::Ui, state: &mut Centrifuge) {
                         number(ui, "Speed", &mut state.rpm, 10.0, " rpm");
                     }
                     CentrifugeMode::RcfToRpm => {
-                        number(ui, "Relative centrifugal force", &mut state.rcf, 10.0, " × g");
+                        number(
+                            ui,
+                            "Relative centrifugal force",
+                            &mut state.rcf,
+                            10.0,
+                            " × g",
+                        );
                     }
                 }
-                theme::caption(ui, "Measure the radius from the spindle centre to the bottom of the tube.");
+                theme::caption(
+                    ui,
+                    "Measure the radius from the spindle centre to the bottom of the tube.",
+                );
             });
         },
         move |ui| {
@@ -849,7 +900,10 @@ fn centrifuge(ui: &mut egui::Ui, state: &mut Centrifuge) {
                 "× g",
                 &[
                     ("Speed".to_owned(), format!("{} rpm", fmt(rpm, 0))),
-                    ("Radius".to_owned(), format!("{} cm", fmt(state.radius_cm, 1))),
+                    (
+                        "Radius".to_owned(),
+                        format!("{} cm", fmt(state.radius_cm, 1)),
+                    ),
                 ],
                 Some(note),
             );
@@ -868,7 +922,11 @@ fn serial(ui: &mut egui::Ui, state: &mut Serial) {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(110.0);
-                        ui.label(RichText::new("Steps").size(11.0).color(theme::palette(ui).muted));
+                        ui.label(
+                            RichText::new("Steps")
+                                .size(11.0)
+                                .color(theme::palette(ui).muted),
+                        );
                         ui.add(egui::DragValue::new(&mut state.steps).range(1..=12));
                     });
                     ui.add_space(8.0);
@@ -916,13 +974,8 @@ fn serial(ui: &mut egui::Ui, state: &mut Serial) {
                         ui.label(RichText::new("Concentration").size(10.5).color(p.muted));
                         ui.end_row();
                         for step in 1..=state.steps {
-                            let concentration =
-                                state.stock / factor.powi(step as i32);
-                            ui.label(
-                                RichText::new(format!("{step}"))
-                                    .size(11.0)
-                                    .color(p.muted),
-                            );
+                            let concentration = state.stock / factor.powi(step as i32);
+                            ui.label(RichText::new(format!("{step}")).size(11.0).color(p.muted));
                             ui.label(
                                 RichText::new(format!("{} µL", fmt(transfer * 1000.0, 0)))
                                     .size(11.0)
@@ -930,14 +983,10 @@ fn serial(ui: &mut egui::Ui, state: &mut Serial) {
                                     .color(p.muted),
                             );
                             ui.label(
-                                RichText::new(format!(
-                                    "{} {}",
-                                    fmt(concentration, 2),
-                                    state.unit
-                                ))
-                                .size(11.0)
-                                .monospace()
-                                .color(p.text),
+                                RichText::new(format!("{} {}", fmt(concentration, 2), state.unit))
+                                    .size(11.0)
+                                    .monospace()
+                                    .color(p.text),
                             );
                             ui.end_row();
                         }

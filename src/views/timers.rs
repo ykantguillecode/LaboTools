@@ -3,10 +3,10 @@
 use chrono::{Duration, Local};
 use egui::{RichText, vec2};
 
+use crate::actions;
+use crate::app::UiState;
 use crate::model::{BenchTimer, format_duration};
 use crate::theme::{self, Tone};
-use crate::app::UiState;
-use crate::actions;
 
 pub fn show(ui: &mut egui::Ui, lab: &mut crate::model::Lab, st: &mut UiState, dirty: &mut bool) {
     let mut start_request = false;
@@ -324,16 +324,21 @@ fn timer_card(
             clock.context_menu(|ui| timer_menu(ui, timer, dirty, remove_request));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
-                    RichText::new(format!("of {}", format_duration(timer.duration_secs as i64)))
-                        .size(10.5)
-                        .color(p.muted),
+                    RichText::new(format!(
+                        "of {}",
+                        format_duration(timer.duration_secs as i64)
+                    ))
+                    .size(10.5)
+                    .color(p.muted),
                 );
             });
         });
         let height = 8.0;
         let radius = egui::CornerRadius::same(4);
-        let (track, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+        let (track, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), height),
+            egui::Sense::hover(),
+        );
         if ui.is_rect_visible(track) {
             let painter = ui.painter();
             painter.rect_filled(track, radius, p.accent_soft);
@@ -351,10 +356,9 @@ fn timer_card(
                     *dirty = true;
                 }
             } else if timer.done {
-                let button = egui::Button::new(
-                    RichText::new("Reset").size(12.0).color(p.on_accent),
-                )
-                .fill(p.accent);
+                let button =
+                    egui::Button::new(RichText::new("Reset").size(12.0).color(p.on_accent))
+                        .fill(p.accent);
                 if ui.add(button).clicked() {
                     timer.reset();
                     *dirty = true;

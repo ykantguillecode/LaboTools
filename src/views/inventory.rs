@@ -2,10 +2,10 @@
 
 use egui::RichText;
 
+use crate::actions;
+use crate::app::{InventoryFilter, UiState};
 use crate::model::{Lab, Reagent, today};
 use crate::theme::{self, Tone};
-use crate::app::{InventoryFilter, UiState};
-use crate::actions;
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     if st
@@ -209,7 +209,11 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                             theme::badge(
                                 ui,
                                 &format!("Expires in {} days", days.max(0)),
-                                if days <= 30 { Tone::Warn } else { Tone::Neutral },
+                                if days <= 30 {
+                                    Tone::Warn
+                                } else {
+                                    Tone::Neutral
+                                },
                             );
                         }
                         if reagent.is_low() {
@@ -280,7 +284,8 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                                 }
                                 ui.add_space(4.0);
                                 ui.horizontal(|ui| {
-                                    if ui.small_button("Use 1").clicked() && reagent.quantity > 0.0 {
+                                    if ui.small_button("Use 1").clicked() && reagent.quantity > 0.0
+                                    {
                                         reagent.quantity = (reagent.quantity - 1.0).max(0.0);
                                         reagent.updated = today();
                                         *dirty = true;

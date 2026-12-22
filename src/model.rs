@@ -100,10 +100,7 @@ impl Lab {
     }
 
     pub fn needs_passage(&self) -> usize {
-        self.cultures
-            .iter()
-            .filter(|c| c.needs_passage())
-            .count()
+        self.cultures.iter().filter(|c| c.needs_passage()).count()
     }
 
     pub fn low_stock(&self) -> usize {
@@ -127,8 +124,6 @@ impl Lab {
             .find(|p| p.id == id)
             .map(|p| p.name.as_str())
     }
-
-    
 }
 
 // ---------------------------------------------------------------------------
@@ -372,7 +367,10 @@ impl Culture {
     }
 
     pub fn needs_passage(&self) -> bool {
-        if matches!(self.status, CultureStatus::Frozen | CultureStatus::Contaminated) {
+        if matches!(
+            self.status,
+            CultureStatus::Frozen | CultureStatus::Contaminated
+        ) {
             return false;
         }
         self.status == CultureStatus::ReadyToSplit || self.confluency >= 85
@@ -526,12 +524,16 @@ impl Stock {
     }
 
     pub fn location(&self) -> String {
-        [self.freezer.as_str(), self.box_name.as_str(), self.position.as_str()]
-            .iter()
-            .filter(|s| !s.trim().is_empty())
-            .copied()
-            .collect::<Vec<_>>()
-            .join(" · ")
+        [
+            self.freezer.as_str(),
+            self.box_name.as_str(),
+            self.position.as_str(),
+        ]
+        .iter()
+        .filter(|s| !s.trim().is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" · ")
     }
 }
 
@@ -816,21 +818,27 @@ impl Lab {
             protocol_id: None,
         });
 
-        push_culture(&mut lab, Culture { id: 0,
-            line: "HeLa".to_owned(),
-            origin: "Human cervical carcinoma".to_owned(),
-            medium: "DMEM, high glucose".to_owned(),
-            supplement: "10% FBS, 1% pen-strep".to_owned(),
-            passage: 14,
-            confluency: 65,
-            vessel: "T75 flask".to_owned(),
-            incubator: "Incubator 2 · 5% CO₂".to_owned(),
-            last_split: ago(3),
-            last_feed: ago(1),
-            mycoplasma: Some(ago(21)),
-            status: CultureStatus::Growing,
-            notes: "Mycoplasma negative on the last test. Keep below P20 for imaging experiments.".to_owned(),
-        });
+        push_culture(
+            &mut lab,
+            Culture {
+                id: 0,
+                line: "HeLa".to_owned(),
+                origin: "Human cervical carcinoma".to_owned(),
+                medium: "DMEM, high glucose".to_owned(),
+                supplement: "10% FBS, 1% pen-strep".to_owned(),
+                passage: 14,
+                confluency: 65,
+                vessel: "T75 flask".to_owned(),
+                incubator: "Incubator 2 · 5% CO₂".to_owned(),
+                last_split: ago(3),
+                last_feed: ago(1),
+                mycoplasma: Some(ago(21)),
+                status: CultureStatus::Growing,
+                notes:
+                    "Mycoplasma negative on the last test. Keep below P20 for imaging experiments."
+                        .to_owned(),
+            },
+        );
 
         push_culture(&mut lab, Culture { id: 0,
             line: "HEK293T".to_owned(),
@@ -848,157 +856,203 @@ impl Lab {
             notes: "Used for the pEGFP-N1 transfection. Do not let the monolayer overgrow — detaches easily.".to_owned(),
         });
 
-        push_culture(&mut lab, Culture { id: 0,
-            line: "HUVEC".to_owned(),
-            origin: "Human umbilical vein endothelial cells".to_owned(),
-            medium: "EGM-2".to_owned(),
-            supplement: "EGM-2 SingleQuots".to_owned(),
-            passage: 4,
-            confluency: 40,
-            vessel: "T25 flask".to_owned(),
-            incubator: "Incubator 2 · 5% CO₂".to_owned(),
-            last_split: ago(4),
-            last_feed: ago(2),
-            mycoplasma: None,
-            status: CultureStatus::Growing,
-            notes: "Low passage. Coat flasks with 0.1% gelatin. Do not split beyond P8.".to_owned(),
-        });
+        push_culture(
+            &mut lab,
+            Culture {
+                id: 0,
+                line: "HUVEC".to_owned(),
+                origin: "Human umbilical vein endothelial cells".to_owned(),
+                medium: "EGM-2".to_owned(),
+                supplement: "EGM-2 SingleQuots".to_owned(),
+                passage: 4,
+                confluency: 40,
+                vessel: "T25 flask".to_owned(),
+                incubator: "Incubator 2 · 5% CO₂".to_owned(),
+                last_split: ago(4),
+                last_feed: ago(2),
+                mycoplasma: None,
+                status: CultureStatus::Growing,
+                notes: "Low passage. Coat flasks with 0.1% gelatin. Do not split beyond P8."
+                    .to_owned(),
+            },
+        );
 
-        push_reagent(&mut lab, Reagent { id: 0,
-            name: "DMEM, high glucose".to_owned(),
-            vendor: "Gibco".to_owned(),
-            catalog: "11965092".to_owned(),
-            lot: "2456789".to_owned(),
-            quantity: 500.0,
-            unit: "mL".to_owned(),
-            min_quantity: 100.0,
-            location: "Cold room · shelf B2".to_owned(),
-            expiry: Some(day + chrono::Duration::days(120)),
-            notes: "Opened 12 Nov. Store at 4 °C, protect from light.".to_owned(),
-            updated: ago(1),
-        });
+        push_reagent(
+            &mut lab,
+            Reagent {
+                id: 0,
+                name: "DMEM, high glucose".to_owned(),
+                vendor: "Gibco".to_owned(),
+                catalog: "11965092".to_owned(),
+                lot: "2456789".to_owned(),
+                quantity: 500.0,
+                unit: "mL".to_owned(),
+                min_quantity: 100.0,
+                location: "Cold room · shelf B2".to_owned(),
+                expiry: Some(day + chrono::Duration::days(120)),
+                notes: "Opened 12 Nov. Store at 4 °C, protect from light.".to_owned(),
+                updated: ago(1),
+            },
+        );
 
-        push_reagent(&mut lab, Reagent { id: 0,
-            name: "Fetal bovine serum".to_owned(),
-            vendor: "Gibco".to_owned(),
-            catalog: "10270106".to_owned(),
-            lot: "FBS-2411".to_owned(),
-            quantity: 45.0,
-            unit: "mL".to_owned(),
-            min_quantity: 100.0,
-            location: "Freezer B · Box 4".to_owned(),
-            expiry: Some(day + chrono::Duration::days(180)),
-            notes: "Heat-inactivated 30 min at 56 °C. Aliquot to avoid freeze-thaw.".to_owned(),
-            updated: ago(6),
-        });
+        push_reagent(
+            &mut lab,
+            Reagent {
+                id: 0,
+                name: "Fetal bovine serum".to_owned(),
+                vendor: "Gibco".to_owned(),
+                catalog: "10270106".to_owned(),
+                lot: "FBS-2411".to_owned(),
+                quantity: 45.0,
+                unit: "mL".to_owned(),
+                min_quantity: 100.0,
+                location: "Freezer B · Box 4".to_owned(),
+                expiry: Some(day + chrono::Duration::days(180)),
+                notes: "Heat-inactivated 30 min at 56 °C. Aliquot to avoid freeze-thaw.".to_owned(),
+                updated: ago(6),
+            },
+        );
 
-        push_reagent(&mut lab, Reagent { id: 0,
-            name: "Trypsin-EDTA 0.05%".to_owned(),
-            vendor: "Gibco".to_owned(),
-            catalog: "25300054".to_owned(),
-            lot: "TRY-1120".to_owned(),
-            quantity: 100.0,
-            unit: "mL".to_owned(),
-            min_quantity: 20.0,
-            location: "Cold room · shelf B3".to_owned(),
-            expiry: Some(day + chrono::Duration::days(60)),
-            notes: String::new(),
-            updated: ago(2),
-        });
+        push_reagent(
+            &mut lab,
+            Reagent {
+                id: 0,
+                name: "Trypsin-EDTA 0.05%".to_owned(),
+                vendor: "Gibco".to_owned(),
+                catalog: "25300054".to_owned(),
+                lot: "TRY-1120".to_owned(),
+                quantity: 100.0,
+                unit: "mL".to_owned(),
+                min_quantity: 20.0,
+                location: "Cold room · shelf B3".to_owned(),
+                expiry: Some(day + chrono::Duration::days(60)),
+                notes: String::new(),
+                updated: ago(2),
+            },
+        );
 
-        push_reagent(&mut lab, Reagent { id: 0,
-            name: "Lipofectamine 3000".to_owned(),
-            vendor: "Invitrogen".to_owned(),
-            catalog: "L3000008".to_owned(),
-            lot: "LF-2409".to_owned(),
-            quantity: 0.3,
-            unit: "mL".to_owned(),
-            min_quantity: 0.5,
-            location: "Fridge · drawer 2".to_owned(),
-            expiry: Some(day + chrono::Duration::days(75)),
-            notes: "Two more transfections left. Reorder before the end of the month.".to_owned(),
-            updated: ago(1),
-        });
+        push_reagent(
+            &mut lab,
+            Reagent {
+                id: 0,
+                name: "Lipofectamine 3000".to_owned(),
+                vendor: "Invitrogen".to_owned(),
+                catalog: "L3000008".to_owned(),
+                lot: "LF-2409".to_owned(),
+                quantity: 0.3,
+                unit: "mL".to_owned(),
+                min_quantity: 0.5,
+                location: "Fridge · drawer 2".to_owned(),
+                expiry: Some(day + chrono::Duration::days(75)),
+                notes: "Two more transfections left. Reorder before the end of the month."
+                    .to_owned(),
+                updated: ago(1),
+            },
+        );
 
-        push_reagent(&mut lab, Reagent { id: 0,
-            name: "DAPI 1 mg/mL".to_owned(),
-            vendor: "Sigma".to_owned(),
-            catalog: "D9542".to_owned(),
-            lot: "DAPI-2312".to_owned(),
-            quantity: 1.0,
-            unit: "mL".to_owned(),
-            min_quantity: 0.2,
-            location: "Fridge · drawer 1".to_owned(),
-            expiry: Some(day + chrono::Duration::days(9)),
-            notes: "Aliquot 10 µL, avoid repeated freeze-thaw.".to_owned(),
-            updated: ago(12),
-        });
+        push_reagent(
+            &mut lab,
+            Reagent {
+                id: 0,
+                name: "DAPI 1 mg/mL".to_owned(),
+                vendor: "Sigma".to_owned(),
+                catalog: "D9542".to_owned(),
+                lot: "DAPI-2312".to_owned(),
+                quantity: 1.0,
+                unit: "mL".to_owned(),
+                min_quantity: 0.2,
+                location: "Fridge · drawer 1".to_owned(),
+                expiry: Some(day + chrono::Duration::days(9)),
+                notes: "Aliquot 10 µL, avoid repeated freeze-thaw.".to_owned(),
+                updated: ago(12),
+            },
+        );
 
-        push_reagent(&mut lab, Reagent { id: 0,
-            name: "Penicillin-streptomycin 100×".to_owned(),
-            vendor: "Gibco".to_owned(),
-            catalog: "15140122".to_owned(),
-            lot: "PS-2410".to_owned(),
-            quantity: 100.0,
-            unit: "mL".to_owned(),
-            min_quantity: 20.0,
-            location: "Cold room · shelf A1".to_owned(),
-            expiry: Some(day + chrono::Duration::days(45)),
-            notes: String::new(),
-            updated: ago(9),
-        });
+        push_reagent(
+            &mut lab,
+            Reagent {
+                id: 0,
+                name: "Penicillin-streptomycin 100×".to_owned(),
+                vendor: "Gibco".to_owned(),
+                catalog: "15140122".to_owned(),
+                lot: "PS-2410".to_owned(),
+                quantity: 100.0,
+                unit: "mL".to_owned(),
+                min_quantity: 20.0,
+                location: "Cold room · shelf A1".to_owned(),
+                expiry: Some(day + chrono::Duration::days(45)),
+                notes: String::new(),
+                updated: ago(9),
+            },
+        );
 
-        push_stock(&mut lab, Stock { id: 0,
-            name: "pEGFP-N1".to_owned(),
-            kind: StockKind::Plasmid,
-            genotype: "EGFP under CMV promoter".to_owned(),
-            resistance: "Kanamycin".to_owned(),
-            host: "DH5α".to_owned(),
-            freezer: "-80 °C freezer A".to_owned(),
-            box_name: "Box 3 · plasmids".to_owned(),
-            position: "A4".to_owned(),
-            stored: ago(140),
-            notes: "Midiprep concentration 420 ng/µL. Working aliquot at 4 °C.".to_owned(),
-        });
+        push_stock(
+            &mut lab,
+            Stock {
+                id: 0,
+                name: "pEGFP-N1".to_owned(),
+                kind: StockKind::Plasmid,
+                genotype: "EGFP under CMV promoter".to_owned(),
+                resistance: "Kanamycin".to_owned(),
+                host: "DH5α".to_owned(),
+                freezer: "-80 °C freezer A".to_owned(),
+                box_name: "Box 3 · plasmids".to_owned(),
+                position: "A4".to_owned(),
+                stored: ago(140),
+                notes: "Midiprep concentration 420 ng/µL. Working aliquot at 4 °C.".to_owned(),
+            },
+        );
 
-        push_stock(&mut lab, Stock { id: 0,
-            name: "BL21(DE3)".to_owned(),
-            kind: StockKind::Bacteria,
-            genotype: "F– ompT hsdSB(rB– mB–) gal dcm (DE3)".to_owned(),
-            resistance: "None".to_owned(),
-            host: String::new(),
-            freezer: "-80 °C freezer A".to_owned(),
-            box_name: "Box 1 · strains".to_owned(),
-            position: "C2".to_owned(),
-            stored: ago(200),
-            notes: "Glycerol stock 20%. Competent cells prepared monthly.".to_owned(),
-        });
+        push_stock(
+            &mut lab,
+            Stock {
+                id: 0,
+                name: "BL21(DE3)".to_owned(),
+                kind: StockKind::Bacteria,
+                genotype: "F– ompT hsdSB(rB– mB–) gal dcm (DE3)".to_owned(),
+                resistance: "None".to_owned(),
+                host: String::new(),
+                freezer: "-80 °C freezer A".to_owned(),
+                box_name: "Box 1 · strains".to_owned(),
+                position: "C2".to_owned(),
+                stored: ago(200),
+                notes: "Glycerol stock 20%. Competent cells prepared monthly.".to_owned(),
+            },
+        );
 
-        push_stock(&mut lab, Stock { id: 0,
-            name: "BY4741".to_owned(),
-            kind: StockKind::Yeast,
-            genotype: "MATa his3Δ1 leu2Δ0 met15Δ0 ura3Δ0".to_owned(),
-            resistance: "None".to_owned(),
-            host: String::new(),
-            freezer: "-80 °C freezer A".to_owned(),
-            box_name: "Box 1 · strains".to_owned(),
-            position: "D5".to_owned(),
-            stored: ago(260),
-            notes: String::new(),
-        });
+        push_stock(
+            &mut lab,
+            Stock {
+                id: 0,
+                name: "BY4741".to_owned(),
+                kind: StockKind::Yeast,
+                genotype: "MATa his3Δ1 leu2Δ0 met15Δ0 ura3Δ0".to_owned(),
+                resistance: "None".to_owned(),
+                host: String::new(),
+                freezer: "-80 °C freezer A".to_owned(),
+                box_name: "Box 1 · strains".to_owned(),
+                position: "D5".to_owned(),
+                stored: ago(260),
+                notes: String::new(),
+            },
+        );
 
-        push_stock(&mut lab, Stock { id: 0,
-            name: "HeLa working stock".to_owned(),
-            kind: StockKind::CellLine,
-            genotype: "Cervical carcinoma".to_owned(),
-            resistance: String::new(),
-            host: String::new(),
-            freezer: "-80 °C freezer B".to_owned(),
-            box_name: "Box 5 · cell lines".to_owned(),
-            position: "A1".to_owned(),
-            stored: ago(90),
-            notes: "P12, 1 × 10⁶ cells per vial, 10% DMSO, slow freeze.".to_owned(),
-        });
+        push_stock(
+            &mut lab,
+            Stock {
+                id: 0,
+                name: "HeLa working stock".to_owned(),
+                kind: StockKind::CellLine,
+                genotype: "Cervical carcinoma".to_owned(),
+                resistance: String::new(),
+                host: String::new(),
+                freezer: "-80 °C freezer B".to_owned(),
+                box_name: "Box 5 · cell lines".to_owned(),
+                position: "A1".to_owned(),
+                stored: ago(90),
+                notes: "P12, 1 × 10⁶ cells per vial, 10% DMSO, slow freeze.".to_owned(),
+            },
+        );
 
         push_timer(
             &mut lab,

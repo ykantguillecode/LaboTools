@@ -54,20 +54,21 @@ impl View {
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|view| view.label().eq_ignore_ascii_case(key) || matches!(
-                (key, view),
-                ("dashboard", Self::Overview)
-                    | ("notes", Self::Notebook)
-                    | ("protocols", Self::Protocols)
-                    | ("culture", Self::Culture)
-                    | ("inventory", Self::Inventory)
-                    | ("stocks", Self::Stocks)
-                    | ("timers", Self::Timers)
-                    | ("calculators", Self::Calculators)
-                    | ("settings", Self::Settings)
-            ))
+        Self::ALL.into_iter().find(|view| {
+            view.label().eq_ignore_ascii_case(key)
+                || matches!(
+                    (key, view),
+                    ("dashboard", Self::Overview)
+                        | ("notes", Self::Notebook)
+                        | ("protocols", Self::Protocols)
+                        | ("culture", Self::Culture)
+                        | ("inventory", Self::Inventory)
+                        | ("stocks", Self::Stocks)
+                        | ("timers", Self::Timers)
+                        | ("calculators", Self::Calculators)
+                        | ("settings", Self::Settings)
+                )
+        })
     }
 }
 
@@ -155,7 +156,10 @@ impl Default for UiState {
 
 impl UiState {
     pub fn notify(&mut self, text: impl Into<String>) {
-        self.toast = Some((text.into(), Instant::now() + std::time::Duration::from_secs(4)));
+        self.toast = Some((
+            text.into(),
+            Instant::now() + std::time::Duration::from_secs(4),
+        ));
     }
 
     pub fn modal_open(&self) -> bool {
@@ -371,9 +375,7 @@ impl LabTools {
             applied_theme,
             last_title: String::new(),
             read_only,
-            snapshot: launch
-                .snapshot
-                .map(|path| (path, 3)),
+            snapshot: launch.snapshot.map(|path| (path, 3)),
             frames: 0,
             resize: None,
         }
@@ -553,7 +555,11 @@ impl LabTools {
                         p.accent,
                     );
                     ui.add_space(3.0);
-                    ui.label(RichText::new("LabTools").font(theme::display(15.0)).color(p.text));
+                    ui.label(
+                        RichText::new("LabTools")
+                            .font(theme::display(15.0))
+                            .color(p.text),
+                    );
                     ui.label(RichText::new("·").size(13.0).color(p.line));
                     let lab = theme::elide(
                         ui,
@@ -671,9 +677,8 @@ impl LabTools {
         if pointer.is_some_and(|pos| west.contains(pos))
             && ctx.input(|i| i.pointer.primary_pressed())
         {
-            self.state.notify(
-                "The left edge can't resize this window — drag the right or bottom edge.",
-            );
+            self.state
+                .notify("The left edge can't resize this window — drag the right or bottom edge.");
         }
         paint_border(&ctx, hot);
     }
@@ -730,9 +735,7 @@ impl LabTools {
                     .line_segment([c + vec2(4.0, -4.0), c + vec2(-4.0, 4.0)], stroke);
             }
         }
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, kind.label())
-        });
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, kind.label()));
         response.clicked()
     }
 
@@ -753,15 +756,11 @@ impl LabTools {
         // Painted at an exact width: the title bar lays out right-to-left, and a
         // nested layout there would take the window buttons' space.
         let color = theme::tone_fg(&p, tone);
-        let galley = ui.painter().layout_no_wrap(
-            text,
-            egui::FontId::proportional(11.0),
-            color,
-        );
-        let (rect, response) = ui.allocate_exact_size(
-            vec2(galley.size().x + 14.0, 16.0),
-            egui::Sense::hover(),
-        );
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text, egui::FontId::proportional(11.0), color);
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(galley.size().x + 14.0, 16.0), egui::Sense::hover());
         ui.painter()
             .circle_filled(egui::pos2(rect.left() + 3.0, rect.center().y), 2.5, color);
         ui.painter().galley(
@@ -910,7 +909,12 @@ impl LabTools {
         let p = theme::palette(ui);
         let needs_passage = self.lab.needs_passage();
         let low = self.lab.low_stock();
-        let timers_done = self.lab.timers.iter().filter(|t| t.done && !t.acknowledged).count();
+        let timers_done = self
+            .lab
+            .timers
+            .iter()
+            .filter(|t| t.done && !t.acknowledged)
+            .count();
 
         egui::Panel::left("nav")
             .resizable(false)
@@ -930,7 +934,9 @@ impl LabTools {
                         View::Protocols => Some("3"),
                         _ => None,
                     };
-                    if theme::nav_item(ui, view.label(), shortcut, self.state.view == view).clicked() {
+                    if theme::nav_item(ui, view.label(), shortcut, self.state.view == view)
+                        .clicked()
+                    {
                         self.state.view = view;
                         self.state.search.clear();
                     }
@@ -939,12 +945,7 @@ impl LabTools {
                 ui.add_space(12.0);
                 ui.label(RichText::new("Bench").size(10.5).color(p.muted));
                 ui.add_space(3.0);
-                for view in [
-                    View::Culture,
-                    View::Inventory,
-                    View::Stocks,
-                    View::Timers,
-                ] {
+                for view in [View::Culture, View::Inventory, View::Stocks, View::Timers] {
                     let badge = match view {
                         View::Culture if needs_passage > 0 => Some(needs_passage.to_string()),
                         View::Inventory if low > 0 => Some(low.to_string()),
@@ -962,7 +963,8 @@ impl LabTools {
                             _ => None,
                         }
                     };
-                    let response = theme::nav_item(ui, view.label(), shortcut, self.state.view == view);
+                    let response =
+                        theme::nav_item(ui, view.label(), shortcut, self.state.view == view);
                     if response.clicked() {
                         self.state.view = view;
                         self.state.search.clear();
@@ -1028,13 +1030,9 @@ impl LabTools {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(format!(
-                            "{} · {}",
-                            self.lab.notebook.len(),
-                            "entries"
-                        ))
-                        .size(10.5)
-                        .color(p.muted),
+                        RichText::new(format!("{} · {}", self.lab.notebook.len(), "entries"))
+                            .size(10.5)
+                            .color(p.muted),
                     );
                     ui.label(RichText::new("·").size(10.0).color(p.line));
                     ui.label(
@@ -1060,7 +1058,11 @@ impl LabTools {
                         ui.label(RichText::new("v0.1.0").size(10.0).color(p.muted));
                         ui.add_space(8.0);
                         if self.state.sidebar {
-                            ui.label(RichText::new("Ctrl+B hides the sidebar").size(10.0).color(p.muted));
+                            ui.label(
+                                RichText::new("Ctrl+B hides the sidebar")
+                                    .size(10.0)
+                                    .color(p.muted),
+                            );
                         }
                     });
                 });
@@ -1225,7 +1227,8 @@ impl LabTools {
         self.resize_edges(ui);
         self.modals(ui.ctx());
 
-        if ui.ctx().input(|i| i.viewport().close_requested()) && self.save.dirty && !self.read_only {
+        if ui.ctx().input(|i| i.viewport().close_requested()) && self.save.dirty && !self.read_only
+        {
             self.persist();
         }
 
@@ -1316,7 +1319,10 @@ mod session {
             .join("lab.json");
         let mut h = Harness::builder()
             .with_size(vec2(1400.0, 1000.0))
-            .build_ui_state(move |ui, app: &mut LabTools| app.ui_root(ui), app_at(&unused));
+            .build_ui_state(
+                move |ui, app: &mut LabTools| app.ui_root(ui),
+                app_at(&unused),
+            );
         h.run_steps(4);
         h
     }
@@ -1339,10 +1345,7 @@ mod session {
     }
 
     fn is_editable(node: &egui_kittest::kittest::AccessKitNode<'_>) -> bool {
-        matches!(
-            node.role(),
-            Role::TextInput | Role::MultilineTextInput
-        )
+        matches!(node.role(), Role::TextInput | Role::MultilineTextInput)
     }
 
     fn inputs(h: &H<'_>) -> usize {
@@ -1380,7 +1383,10 @@ mod session {
 
         // --- An empty lab offers the setup path. ---
         assert_eq!(h.state().lab.notebook.len(), 0);
-        assert!(exists(&h, "Set up the bench"), "empty overview should offer setup");
+        assert!(
+            exists(&h, "Set up the bench"),
+            "empty overview should offer setup"
+        );
 
         // --- Write an entry. ---
         keys(&mut h, Key::Num2);
@@ -1390,7 +1396,10 @@ mod session {
 
         type_into(&mut h, 1, "Passage check — HeLa");
         let title = h.state().lab.notebook[0].title.clone();
-        assert_eq!(title, "Passage check — HeLa", "title should take typed text");
+        assert_eq!(
+            title, "Passage check — HeLa",
+            "title should take typed text"
+        );
 
         let body_index = inputs(&h) - 1;
         type_into(
@@ -1399,17 +1408,17 @@ mod session {
             "Split 1:4 into T75. 70% confluent, no contamination.",
         );
         let body = h.state().lab.notebook[0].body.clone();
-        assert!(body.contains("T75"), "body should keep typed text, got {body:?}");
+        assert!(
+            body.contains("T75"),
+            "body should keep typed text, got {body:?}"
+        );
 
         // --- Write and run a protocol. ---
         keys(&mut h, Key::Num3);
         click(&mut h, "Write a protocol", 0);
         assert_eq!(h.state().lab.protocols.len(), 1);
         type_into(&mut h, 1, "Heat-shock transformation");
-        assert_eq!(
-            h.state().lab.protocols[0].name,
-            "Heat-shock transformation"
-        );
+        assert_eq!(h.state().lab.protocols[0].name, "Heat-shock transformation");
 
         click(&mut h, "Add step", 0);
         assert_eq!(h.state().lab.protocols[0].steps.len(), 2, "second step");
@@ -1419,7 +1428,10 @@ mod session {
             "protocol run should start"
         );
         click(&mut h, "Next step", 0);
-        let run = h.state().lab.protocols[0].run.clone().expect("run continues");
+        let run = h.state().lab.protocols[0]
+            .run
+            .clone()
+            .expect("run continues");
         assert_eq!(run.step, 1, "run should advance to the second step");
 
         // --- Start a bench timer. ---
@@ -1448,9 +1460,17 @@ mod session {
             1,
             "passage number should advance"
         );
-        assert_eq!(h.state().lab.notebook.len(), 2, "passage should file a note");
+        assert_eq!(
+            h.state().lab.notebook.len(),
+            2,
+            "passage should file a note"
+        );
         assert!(
-            h.state().lab.notebook.iter().any(|n| n.title == "Passaged HeLa — P1"),
+            h.state()
+                .lab
+                .notebook
+                .iter()
+                .any(|n| n.title == "Passaged HeLa — P1"),
             "passage note title"
         );
 
@@ -1479,7 +1499,10 @@ mod session {
         assert_eq!(lab.cultures[0].line, "HeLa");
         assert_eq!(lab.cultures[0].passage, 1, "passage number reloads");
         assert_eq!(lab.timers.len(), 1, "timer reloads");
-        assert!(lab.timers[0].is_running(), "timer still counts after reopening");
+        assert!(
+            lab.timers[0].is_running(),
+            "timer still counts after reopening"
+        );
 
         let after_restart = lab.timers[0].remaining_secs(Local::now());
         assert!(
@@ -1503,7 +1526,6 @@ mod session {
             h.state().lab.protocols[0].run.is_none(),
             "finishing the last step should close the run"
         );
-
     }
 
     /// A timer that ran out while the app was closed is reported on opening.
@@ -1520,7 +1542,10 @@ mod session {
 
         let mut h = open(path);
         keys(&mut h, Key::Num7);
-        assert!(h.state().lab.timers[0].done, "expired timer should be marked done");
+        assert!(
+            h.state().lab.timers[0].done,
+            "expired timer should be marked done"
+        );
         assert!(
             !h.state().lab.timers[0].is_running(),
             "an expired timer should not still be running"
@@ -1620,7 +1645,9 @@ mod session {
         );
         let toast = h.state().state.toast.as_ref().map(|(text, _)| text.clone());
         assert!(
-            toast.as_deref().is_some_and(|text| text.contains("left edge")),
+            toast
+                .as_deref()
+                .is_some_and(|text| text.contains("left edge")),
             "the app should explain the missing edge, got {toast:?}"
         );
     }
@@ -1665,7 +1692,10 @@ mod session {
         }
         h.run_steps(4);
         assert!(exists(&h, "Copy title"), "right-click should offer copy");
-        assert!(exists(&h, "Delete entry"), "right-click should offer delete");
+        assert!(
+            exists(&h, "Delete entry"),
+            "right-click should offer delete"
+        );
 
         {
             let item = h.get_by_label("Copy title");
@@ -1808,12 +1838,7 @@ fn shortcuts_modal(ctx: &egui::Context, open: &mut bool) {
                 for (label, keys) in rows {
                     ui.label(RichText::new(label).size(12.0).color(p.text));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(keys)
-                                .size(11.0)
-                                .monospace()
-                                .color(p.muted),
-                        );
+                        ui.label(RichText::new(keys).size(11.0).monospace().color(p.muted));
                     });
                     ui.end_row();
                 }

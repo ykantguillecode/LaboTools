@@ -2,10 +2,10 @@
 
 use egui::RichText;
 
+use crate::actions;
+use crate::app::UiState;
 use crate::model::{Lab, Stock, StockKind};
 use crate::theme::{self, Tone};
-use crate::app::UiState;
-use crate::actions;
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     if st
@@ -228,9 +228,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                                     "Type",
                                     ("stock-kind", stock.id),
                                     &mut stock.kind,
-                                    &StockKind::ALL
-                                        .map(|k| (k, k.label()))
-                                        .to_vec(),
+                                    &StockKind::ALL.map(|k| (k, k.label())).to_vec(),
                                 ) {
                                     *dirty = true;
                                 }
