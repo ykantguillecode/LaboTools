@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 pub type Id = u64;
 
 /// Highest lab file schema this build can read and write.
-pub const SCHEMA: u32 = 1;
+/// 2 added plates and freeze batches: builds that only know 1 would drop them on
+/// their next save, so they have to refuse the file.
+pub const SCHEMA: u32 = 2;
 
 pub fn today() -> NaiveDate {
     Local::now().date_naive()
@@ -58,6 +60,8 @@ pub struct Lab {
     pub reagents: Vec<Reagent>,
     pub stocks: Vec<Stock>,
     pub timers: Vec<BenchTimer>,
+    pub plates: Vec<Plate>,
+    pub freezes: Vec<FreezeBatch>,
     pub next_id: Id,
     pub settings: Settings,
 }
@@ -73,6 +77,8 @@ impl Default for Lab {
             reagents: Vec::new(),
             stocks: Vec::new(),
             timers: Vec::new(),
+            plates: Vec::new(),
+            freezes: Vec::new(),
             next_id: 1,
             settings: Settings::default(),
         }
@@ -100,6 +106,28 @@ impl Lab {
             && self.cultures.is_empty()
             && self.reagents.is_empty()
             && self.stocks.is_empty()
+            && self.plates.is_empty()
+            && self.freezes.is_empty()
+    }
+
+    /// Removes a notebook entry and the links that pointed at it.
+    pub fn delete_note(&mut self, id: Id) {
+        self.notebook.retain(|n| n.id != id);
+        for plate in &mut self.plates {
+            if plate.note_id == Some(id) {
+                plate.note_id = None;
+            }
+        }
+    }
+
+    /// Removes a culture. Its frozen vials are physical, so the batches stay.
+    pub fn delete_culture(&mut self, id: Id) {
+        self.cultures.retain(|c| c.id != id);
+        for batch in &mut self.freezes {
+            if batch.culture_id == Some(id) {
+                batch.culture_id = None;
+            }
+        }
     }
 
     pub fn needs_passage(&self) -> usize {
@@ -706,6 +734,407 @@ impl BenchTimer {
 }
 
 // ---------------------------------------------------------------------------
+// Well plates
+
+/// How many well group colours the theme defines.
+pub const WELL_COLOURS: u8 = 8;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlateFormat {
+    W6,
+    W12,
+    W24,
+    W48,
+    #[default]
+    W96,
+}
+
+impl PlateFormat {
+    pub const ALL: [Self; 5] = [Self::W6, Self::W12, Self::W24, Self::W48, Self::W96];
+
+    /// (rows, columns)
+    pub fn size(self) -> (u8, u8) {
+        match self {
+            Self::W6 => (2, 3),
+            Self::W12 => (3, 4),
+            Self::W24 => (4, 6),
+            Self::W48 => (6, 8),
+            Self::W96 => (8, 12),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::W6 => "6-well",
+            Self::W12 => "12-well",
+            Self::W24 => "24-well",
+            Self::W48 => "48-well",
+            Self::W96 => "96-well",
+        }
+    }
+
+    pub fn contains(self, (row, col): Pos) -> bool {
+        let (rows, cols) = self.size();
+        row < rows && col < cols
+    }
+
+    /// Every position, row by row.
+    pub fn positions(self) -> impl Iterator<Item = Pos> {
+        let (rows, cols) = self.size();
+        (0..rows).flat_map(move |r| (0..cols).map(move |c| (r, c)))
+    }
+}
+
+/// Zero-based (row, column).
+pub type Pos = (u8, u8);
+
+pub fn row_name(row: u8) -> char {
+    char::from(b'A' + row.min(25))
+}
+
+pub fn well_name((row, col): Pos) -> String {
+    format!("{}{}", row_name(row), u32::from(col) + 1)
+}
+
+/// Every position in the rectangle spanned by two corners, in any order.
+pub fn rectangle(a: Pos, b: Pos) -> std::collections::BTreeSet<Pos> {
+    (a.0.min(b.0)..=a.0.max(b.0))
+        .flat_map(|r| (a.1.min(b.1)..=a.1.max(b.1)).map(move |c| (r, c)))
+        .collect()
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Well {
+    pub row: u8,
+    pub col: u8,
+    pub sample: String,
+    pub condition: String,
+    pub replicate: Option<u32>,
+    pub colour: u8,
+}
+
+impl Well {
+    pub fn pos(&self) -> Pos {
+        (self.row, self.col)
+    }
+
+    fn is_blank(&self) -> bool {
+        self.sample.trim().is_empty()
+            && self.condition.trim().is_empty()
+            && self.replicate.is_none()
+    }
+
+    /// "siCtrl, 24 h, replicate 1", or "empty".
+    pub fn describe(&self) -> String {
+        let mut parts: Vec<String> = [&self.sample, &self.condition]
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .cloned()
+            .collect();
+        if let Some(n) = self.replicate {
+            parts.push(format!("replicate {n}"));
+        }
+        if parts.is_empty() {
+            "empty".to_owned()
+        } else {
+            parts.join(", ")
+        }
+    }
+}
+
+/// The fields one "apply" writes; `None` leaves a well's value alone.
+#[derive(Default)]
+pub struct WellEdit {
+    pub sample: Option<String>,
+    pub condition: Option<String>,
+    pub replicate: Option<Option<u32>>,
+    pub colour: Option<u8>,
+    /// Replaces `replicate` with 1..n in row-major order.
+    pub number: bool,
+}
+
+/// One legend row: a distinct (sample, condition, colour) and its wells.
+pub struct Group<'a> {
+    pub sample: &'a str,
+    pub condition: &'a str,
+    pub colour: u8,
+    pub wells: Vec<Pos>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Plate {
+    pub id: Id,
+    pub name: String,
+    pub format: PlateFormat,
+    pub date: NaiveDate,
+    pub note_id: Option<Id>,
+    pub notes: String,
+    /// Only assigned wells, unique by position, row-major.
+    pub wells: Vec<Well>,
+}
+
+impl Default for Plate {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            name: String::new(),
+            format: PlateFormat::default(),
+            date: today(),
+            note_id: None,
+            notes: String::new(),
+            wells: Vec::new(),
+        }
+    }
+}
+
+impl Plate {
+    pub fn display_name(&self) -> &str {
+        if self.name.trim().is_empty() {
+            "Untitled plate"
+        } else {
+            &self.name
+        }
+    }
+
+    pub fn well(&self, pos: Pos) -> Option<&Well> {
+        self.wells.iter().find(|w| w.pos() == pos)
+    }
+
+    /// Whether every assigned well exists in `format`.
+    pub fn fits(&self, format: PlateFormat) -> bool {
+        self.wells.iter().all(|w| format.contains(w.pos()))
+    }
+
+    /// The colour a (sample, condition) pair already has, or the first unused one.
+    fn colour_for(&self, sample: &str, condition: &str) -> u8 {
+        if let Some(well) = self
+            .wells
+            .iter()
+            .find(|w| w.sample == sample && w.condition == condition)
+        {
+            return well.colour % WELL_COLOURS;
+        }
+        (0..WELL_COLOURS)
+            .find(|c| self.wells.iter().all(|w| w.colour % WELL_COLOURS != *c))
+            // All taken: cycle, so neighbouring new groups still differ.
+            .unwrap_or_else(|| (self.legend().len() % usize::from(WELL_COLOURS)) as u8)
+    }
+
+    pub fn assign(&mut self, targets: &std::collections::BTreeSet<Pos>, edit: &WellEdit) {
+        let mut recolour = Vec::new();
+        // A `BTreeSet` of (row, column) iterates row-major, which numbering needs.
+        for (index, &pos) in targets.iter().enumerate() {
+            let old = self
+                .wells
+                .iter()
+                .position(|w| w.pos() == pos)
+                .map(|i| self.wells.remove(i));
+            let mut well = old.clone().unwrap_or(Well {
+                row: pos.0,
+                col: pos.1,
+                ..Well::default()
+            });
+            if let Some(sample) = &edit.sample {
+                well.sample = sample.trim().to_owned();
+            }
+            if let Some(condition) = &edit.condition {
+                well.condition = condition.trim().to_owned();
+            }
+            if let Some(replicate) = edit.replicate {
+                well.replicate = replicate;
+            }
+            if edit.number {
+                well.replicate = Some(index as u32 + 1);
+            }
+            if well.is_blank() {
+                continue;
+            }
+            let same_pair =
+                old.is_some_and(|o| o.sample == well.sample && o.condition == well.condition);
+            match edit.colour {
+                Some(colour) => well.colour = colour % WELL_COLOURS,
+                None if !same_pair => {
+                    recolour.push(well);
+                    continue;
+                }
+                None => {}
+            }
+            self.wells.push(well);
+        }
+        // After the wells that keep their colour, so theirs count as taken.
+        for mut well in recolour {
+            well.colour = self.colour_for(&well.sample, &well.condition);
+            self.wells.push(well);
+        }
+        self.wells.sort_by_key(Well::pos);
+    }
+
+    pub fn clear(&mut self, targets: &std::collections::BTreeSet<Pos>) {
+        self.wells.retain(|w| !targets.contains(&w.pos()));
+    }
+
+    /// Groups of the drawable wells, in first-well order.
+    pub fn legend(&self) -> Vec<Group<'_>> {
+        let mut groups: Vec<Group<'_>> = Vec::new();
+        for well in self.wells.iter().filter(|w| self.format.contains(w.pos())) {
+            let colour = well.colour % WELL_COLOURS;
+            match groups.iter_mut().find(|g| {
+                g.colour == colour && g.sample == well.sample && g.condition == well.condition
+            }) {
+                Some(group) => group.wells.push(well.pos()),
+                None => groups.push(Group {
+                    sample: &well.sample,
+                    condition: &well.condition,
+                    colour,
+                    wells: vec![well.pos()],
+                }),
+            }
+        }
+        groups
+    }
+
+    pub fn duplicate(&self, id: Id) -> Self {
+        Self {
+            id,
+            name: format!("{} (copy)", self.display_name()),
+            date: today(),
+            note_id: None,
+            ..self.clone()
+        }
+    }
+
+    /// Header plus one row per well of the format, assigned or not.
+    fn table(&self) -> Vec<[String; 6]> {
+        let header = ["Well", "Row", "Column", "Sample", "Condition", "Replicate"];
+        std::iter::once(header.map(str::to_owned))
+            .chain(self.format.positions().map(|pos| {
+                let well = self.well(pos);
+                [
+                    well_name(pos),
+                    row_name(pos.0).to_string(),
+                    (u32::from(pos.1) + 1).to_string(),
+                    well.map(|w| w.sample.clone()).unwrap_or_default(),
+                    well.map(|w| w.condition.clone()).unwrap_or_default(),
+                    well.and_then(|w| w.replicate)
+                        .map(|n| n.to_string())
+                        .unwrap_or_default(),
+                ]
+            }))
+            .collect()
+    }
+
+    pub fn to_tsv(&self) -> String {
+        let cell = |v: &String| v.replace(['\t', '\n', '\r'], " ");
+        self.table()
+            .iter()
+            .map(|row| row.iter().map(cell).collect::<Vec<_>>().join("\t") + "\n")
+            .collect()
+    }
+
+    /// RFC 4180 quoting.
+    pub fn to_csv(&self) -> String {
+        let cell = |v: &String| {
+            if v.contains([',', '"', '\n', '\r']) {
+                format!("\"{}\"", v.replace('"', "\"\""))
+            } else {
+                v.clone()
+            }
+        };
+        self.table()
+            .iter()
+            .map(|row| row.iter().map(cell).collect::<Vec<_>>().join(",") + "\r\n")
+            .collect()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Frozen vials
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FreezeBatch {
+    pub id: Id,
+    pub line: String,
+    pub culture_id: Option<Id>,
+    pub passage: u32,
+    pub frozen: NaiveDate,
+    pub vials: u32,
+    pub location: String,
+    /// Percent, or `None` when not measured.
+    pub viability: Option<f32>,
+    pub notes: String,
+    pub thaws: Vec<Thaw>,
+}
+
+impl Default for FreezeBatch {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            line: String::new(),
+            culture_id: None,
+            passage: 0,
+            frozen: today(),
+            vials: 0,
+            location: String::new(),
+            viability: None,
+            notes: String::new(),
+            thaws: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Thaw {
+    pub date: NaiveDate,
+    pub vials: u32,
+    pub viability: Option<f32>,
+    pub note: String,
+}
+
+impl Default for Thaw {
+    fn default() -> Self {
+        Self {
+            date: today(),
+            vials: 1,
+            viability: None,
+            note: String::new(),
+        }
+    }
+}
+
+impl FreezeBatch {
+    pub fn thawed(&self) -> u32 {
+        self.thaws
+            .iter()
+            .fold(0, |sum, t| sum.saturating_add(t.vials))
+    }
+
+    pub fn remaining(&self) -> u32 {
+        self.vials.saturating_sub(self.thawed())
+    }
+
+    /// Refuses a thaw of nothing or of more vials than are left.
+    pub fn thaw(&mut self, thaw: Thaw) -> bool {
+        let ok = thaw.vials > 0 && thaw.vials <= self.remaining();
+        if ok {
+            self.thaws.push(thaw);
+        }
+        ok
+    }
+
+    /// The total cannot drop below what has already been thawed.
+    // The freezer log screen (not built yet) is its caller.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn set_vials(&mut self, vials: u32) {
+        self.vials = vials.max(self.thawed());
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Formatting helpers
 
 /// A stock quantity with up to two decimals and no trailing zeros.
@@ -1117,6 +1546,64 @@ impl Lab {
             },
         );
 
+        let note_id = lab.notebook.first().map(|n| n.id);
+        let mut plate = Plate {
+            id: lab.new_id(),
+            name: "siRNA screen 1".to_owned(),
+            date: day,
+            note_id,
+            ..Plate::default()
+        };
+        for (row, sample) in ["siCtrl", "siGAPDH", "siPLK1"].into_iter().enumerate() {
+            for (first_col, condition) in [(0, "24 h"), (3, "48 h")] {
+                let row = row as u8;
+                plate.assign(
+                    &rectangle((row, first_col), (row, first_col + 2)),
+                    &WellEdit {
+                        sample: Some(sample.to_owned()),
+                        condition: Some(condition.to_owned()),
+                        number: true,
+                        ..WellEdit::default()
+                    },
+                );
+            }
+        }
+        lab.plates.push(plate);
+
+        for (line, passage, frozen, location, viability, thawed) in [
+            (
+                "HeLa",
+                12,
+                ago(90),
+                "LN2 tank · rack 2, box A",
+                Some(92.0),
+                2,
+            ),
+            ("HEK293T", 18, ago(30), "LN2 tank · rack 1, box C", None, 0),
+        ] {
+            let id = lab.new_id();
+            let culture_id = lab.cultures.iter().find(|c| c.line == line).map(|c| c.id);
+            let mut batch = FreezeBatch {
+                id,
+                line: line.to_owned(),
+                culture_id,
+                passage,
+                frozen,
+                vials: 6,
+                location: location.to_owned(),
+                viability,
+                ..FreezeBatch::default()
+            };
+            if thawed > 0 {
+                batch.thaw(Thaw {
+                    date: ago(14),
+                    vials: thawed,
+                    ..Thaw::default()
+                });
+            }
+            lab.freezes.push(batch);
+        }
+
         let mut next = lab.next_id;
         for protocol in &mut lab.protocols {
             for step in &mut protocol.steps {
@@ -1273,5 +1760,152 @@ mod tests {
             });
         }
         assert_eq!((lab.expiring_soon(), lab.expired()), (1, 1));
+    }
+
+    fn sample_edit(sample: &str) -> WellEdit {
+        WellEdit {
+            sample: Some(sample.to_owned()),
+            ..WellEdit::default()
+        }
+    }
+
+    #[test]
+    fn wells_are_named_by_row_letter_and_column_number() {
+        assert_eq!(well_name((0, 0)), "A1");
+        assert_eq!(well_name((7, 11)), "H12");
+    }
+
+    #[test]
+    fn a_rectangle_is_the_same_from_any_corner() {
+        let expected: Vec<Pos> = vec![(1, 2), (1, 3), (2, 2), (2, 3)];
+        for (a, b) in [
+            ((1, 2), (2, 3)),
+            ((2, 3), (1, 2)),
+            ((1, 3), (2, 2)),
+            ((2, 2), (1, 3)),
+        ] {
+            assert!(rectangle(a, b).into_iter().eq(expected.clone()));
+        }
+    }
+
+    #[test]
+    fn a_partial_apply_leaves_other_fields_alone() {
+        let mut plate = Plate::default();
+        let wells = rectangle((0, 0), (0, 1));
+        plate.assign(&wells, &sample_edit("siCtrl"));
+        plate.assign(
+            &wells,
+            &WellEdit {
+                condition: Some("24 h".to_owned()),
+                ..WellEdit::default()
+            },
+        );
+        let well = plate.well((0, 1)).unwrap();
+        assert_eq!(
+            (well.sample.as_str(), well.condition.as_str()),
+            ("siCtrl", "24 h")
+        );
+    }
+
+    #[test]
+    fn replicates_are_numbered_row_by_row() {
+        let mut plate = Plate::default();
+        plate.assign(
+            &rectangle((0, 0), (1, 1)),
+            &WellEdit {
+                number: true,
+                ..WellEdit::default()
+            },
+        );
+        let numbers: Vec<_> = plate.wells.iter().map(|w| w.replicate.unwrap()).collect();
+        assert_eq!(numbers, [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_new_pair_takes_an_unused_colour_and_a_known_one_reuses_it() {
+        let mut plate = Plate::default();
+        plate.assign(&rectangle((0, 0), (0, 0)), &sample_edit("a"));
+        plate.assign(&rectangle((0, 1), (0, 1)), &sample_edit("b"));
+        plate.assign(&rectangle((0, 2), (0, 2)), &sample_edit("a"));
+        let colours: Vec<_> = plate.wells.iter().map(|w| w.colour).collect();
+        assert_eq!(colours, [0, 1, 0]);
+        assert_eq!(plate.legend().len(), 2);
+    }
+
+    #[test]
+    fn emptying_every_field_unassigns_the_well() {
+        let mut plate = Plate::default();
+        let wells = rectangle((0, 0), (0, 0));
+        plate.assign(&wells, &sample_edit("a"));
+        plate.assign(&wells, &sample_edit(""));
+        assert!(plate.wells.is_empty());
+    }
+
+    #[test]
+    fn export_quotes_csv_and_flattens_tsv() {
+        let mut plate = Plate::default();
+        plate.assign(&rectangle((0, 0), (0, 0)), &sample_edit("a,\"b\""));
+        plate.wells[0].condition = "x\ty\nz".to_owned();
+        let csv = plate.to_csv();
+        assert!(csv.contains("A1,A,1,\"a,\"\"b\"\"\",\"x\ty\nz\","), "{csv}");
+        let tsv = plate.to_tsv();
+        assert!(tsv.contains("A1\tA\t1\ta,\"b\"\tx y z\t"), "{tsv}");
+        assert_eq!(tsv.lines().count(), 97);
+    }
+
+    #[test]
+    fn a_duplicate_is_a_fresh_unlinked_copy() {
+        let mut plate = Plate {
+            id: 1,
+            name: "Screen".to_owned(),
+            note_id: Some(5),
+            date: today() - chrono::Duration::days(3),
+            ..Plate::default()
+        };
+        plate.assign(&rectangle((0, 0), (0, 1)), &sample_edit("a"));
+        let copy = plate.duplicate(2);
+        assert_eq!((copy.id, copy.name.as_str()), (2, "Screen (copy)"));
+        assert_eq!((copy.date, copy.note_id), (today(), None));
+        assert_eq!(copy.wells, plate.wells);
+    }
+
+    #[test]
+    fn a_format_that_would_drop_wells_does_not_fit() {
+        let mut plate = Plate::default();
+        plate.assign(&rectangle((7, 11), (7, 11)), &sample_edit("a"));
+        assert!(!plate.fits(PlateFormat::W48));
+        assert!(plate.fits(PlateFormat::W96));
+    }
+
+    #[test]
+    fn vials_cannot_be_overdrawn() {
+        let mut batch = FreezeBatch {
+            vials: 3,
+            ..FreezeBatch::default()
+        };
+        let take = |vials| Thaw {
+            vials,
+            ..Thaw::default()
+        };
+        assert!(batch.thaw(take(2)));
+        assert!(!batch.thaw(take(2)));
+        assert!(!batch.thaw(take(0)));
+        assert_eq!(batch.remaining(), 1);
+        batch.set_vials(1);
+        assert_eq!((batch.vials, batch.remaining()), (2, 0));
+    }
+
+    #[test]
+    fn deleting_records_unlinks_but_keeps_plates_and_batches() {
+        let mut lab = Lab::demo();
+        let note = lab.plates[0].note_id.unwrap();
+        let culture = lab.freezes[0].culture_id.unwrap();
+        lab.delete_note(note);
+        lab.delete_culture(culture);
+        assert_eq!(
+            (lab.plates[0].note_id, lab.freezes[0].culture_id),
+            (None, None)
+        );
+        assert_eq!(lab.freezes.len(), 2);
     }
 }

@@ -4,13 +4,13 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use chrono::{DateTime, Local};
-use egui::{Align, FontId, Layout, Margin, RichText, pos2, vec2};
+use egui::{Align, Layout, Margin, RichText, pos2, vec2};
 
 use crate::model::{Lab, NoteStatus, StockKind, ThemeChoice, format_time};
 use crate::storage;
 use crate::theme::{self, Tone};
 use crate::views::{self, calculators::CalcState, calculators::CalcTab};
-use crate::{actions, views::culture::PassageDraft};
+use crate::{actions, views::culture::PassageDraft, views::plates::PlateUi};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
@@ -18,22 +18,25 @@ pub enum View {
     Overview,
     Notebook,
     Protocols,
+    Plates,
     Culture,
-    Inventory,
     Stocks,
+    Inventory,
     Timers,
     Calculators,
     Settings,
 }
 
 impl View {
-    pub const ALL: [Self; 9] = [
+    /// Sidebar order, which Ctrl+1…9 follows.
+    pub const ALL: [Self; 10] = [
         Self::Overview,
         Self::Notebook,
         Self::Protocols,
+        Self::Plates,
         Self::Culture,
-        Self::Inventory,
         Self::Stocks,
+        Self::Inventory,
         Self::Timers,
         Self::Calculators,
         Self::Settings,
@@ -44,6 +47,7 @@ impl View {
             Self::Overview => "Overview",
             Self::Notebook => "Notebook",
             Self::Protocols => "Protocols",
+            Self::Plates => "Plates",
             Self::Culture => "Cell culture",
             Self::Inventory => "Inventory",
             Self::Stocks => "Strains & stocks",
@@ -61,6 +65,7 @@ impl View {
                     ("dashboard", Self::Overview)
                         | ("notes", Self::Notebook)
                         | ("protocols", Self::Protocols)
+                        | ("plates", Self::Plates)
                         | ("culture", Self::Culture)
                         | ("inventory", Self::Inventory)
                         | ("stocks", Self::Stocks)
@@ -89,6 +94,9 @@ pub struct UiState {
     pub selected_culture: Option<u64>,
     pub selected_reagent: Option<u64>,
     pub selected_stock: Option<u64>,
+    pub selected_plate: Option<u64>,
+    pub plate: PlateUi,
+    pub confirm_plate: Option<u64>,
     pub note_status: Option<NoteStatus>,
     pub inventory_filter: InventoryFilter,
     pub stock_kind: Option<StockKind>,
@@ -128,6 +136,9 @@ impl Default for UiState {
             selected_culture: None,
             selected_reagent: None,
             selected_stock: None,
+            selected_plate: None,
+            plate: PlateUi::default(),
+            confirm_plate: None,
             note_status: None,
             inventory_filter: InventoryFilter::All,
             stock_kind: None,
@@ -173,6 +184,8 @@ impl UiState {
             || self.confirm_reagent.is_some()
             || self.confirm_stock.is_some()
             || self.confirm_timer.is_some()
+            || self.confirm_plate.is_some()
+            || self.plate.confirm_clear
             || self.passage.is_some()
             || self.show_shortcuts
             || self.show_about
@@ -187,6 +200,8 @@ impl UiState {
         self.selected_culture = None;
         self.selected_reagent = None;
         self.selected_stock = None;
+        self.selected_plate = None;
+        self.plate = PlateUi::default();
     }
 }
 
@@ -206,10 +221,10 @@ pub struct Launch {
     pub size: Option<[f32; 2]>,
 }
 
-const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+pub const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
-const MIN_WIDTH: f32 = 960.0;
-const MIN_HEIGHT: f32 = 620.0;
+pub const MIN_WIDTH: f32 = 900.0;
+pub const MIN_HEIGHT: f32 = 620.0;
 const EDGE_BAND: f32 = 6.0;
 
 const DRAG_THRESHOLD: f32 = 2.0;
@@ -570,6 +585,7 @@ impl LabTools {
             Key::Num8,
             Key::Num9,
         ];
+        // Settings, last in `View::ALL`, is reached with Ctrl+comma.
         if !self.state.modal_open() {
             for (index, key) in keys.into_iter().enumerate() {
                 if ui.input_mut(|i| {
@@ -623,16 +639,16 @@ impl LabTools {
                             .font(theme::display(15.0))
                             .color(p.text),
                     );
-                    ui.label(RichText::new("·").size(13.0).color(p.line));
+                    ui.label(RichText::new("·").color(p.line));
                     let lab = theme::elide(
                         ui,
                         self.lab.display_name(),
-                        &egui::FontId::proportional(12.5),
-                        220.0,
+                        &egui::FontId::proportional(theme::T_LABEL),
+                        160.0,
                     );
-                    ui.label(RichText::new(lab).size(12.5).color(p.muted));
+                    ui.label(RichText::new(lab).size(theme::T_LABEL).color(p.muted));
 
-                    ui.add_space(14.0);
+                    ui.add_space(theme::SP_MD);
                     egui::MenuBar::new().ui(ui, |ui| {
                         self.menus(ui);
                     });
@@ -651,14 +667,8 @@ impl LabTools {
                             ui.ctx()
                                 .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                         }
-                        ui.add_space(12.0);
+                        ui.add_space(theme::SP_MD);
                         self.save_indicator(ui);
-                        ui.add_space(12.0);
-                        ui.label(
-                            RichText::new(Local::now().format("%a %d %b").to_string())
-                                .size(11.5)
-                                .color(p.muted),
-                        );
                     });
                 });
             });
@@ -802,7 +812,8 @@ impl LabTools {
         response.clicked()
     }
 
-    fn save_indicator(&self, ui: &mut egui::Ui) {
+    /// The one place the save state shows. After a failure, clicking retries.
+    fn save_indicator(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui);
         let (text, tone) = if let Some(err) = &self.save.error {
             let _ = err;
@@ -810,9 +821,9 @@ impl LabTools {
         } else if self.load_error.is_some() {
             ("Saving off".to_owned(), Tone::Bad)
         } else if self.read_only {
-            ("Example lab".to_owned(), Tone::Neutral)
+            ("Example data, not saved".to_owned(), Tone::Neutral)
         } else if self.save.dirty {
-            ("Unsaved changes".to_owned(), Tone::Warn)
+            ("Unsaved".to_owned(), Tone::Warn)
         } else if let Some(saved) = self.save.last_saved {
             (format!("Saved {}", format_time(saved)), Tone::Neutral)
         } else {
@@ -821,11 +832,18 @@ impl LabTools {
         // Painted at an exact width: the title bar lays out right-to-left, and a
         // nested layout there would take the window buttons' space.
         let color = theme::tone_fg(&p, tone);
-        let galley = ui
-            .painter()
-            .layout_no_wrap(text, egui::FontId::proportional(11.0), color);
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(galley.size().x + 14.0, 16.0), egui::Sense::hover());
+        let galley = ui.painter().layout_no_wrap(
+            text.clone(),
+            egui::FontId::proportional(theme::T_LABEL),
+            color,
+        );
+        let sense = if self.save.error.is_some() {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 14.0, 26.0), sense);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text.as_str()));
         ui.painter()
             .circle_filled(egui::pos2(rect.left() + 3.0, rect.center().y), 2.5, color);
         ui.painter().galley(
@@ -834,12 +852,17 @@ impl LabTools {
             color,
         );
         if let Some(err) = &self.save.error {
-            response.on_hover_text(err);
+            let clicked = response
+                .on_hover_text(format!("{err}\nClick to try again."))
+                .clicked();
+            if clicked {
+                self.save_now();
+            }
         }
     }
 
     fn menu_item(ui: &mut egui::Ui, label: &str, shortcut: Option<&str>) -> bool {
-        let mut button = egui::Button::new(RichText::new(label).size(12.5))
+        let mut button = egui::Button::new(label)
             .frame(false)
             .min_size(vec2(ui.available_width(), 0.0));
         if let Some(shortcut) = shortcut {
@@ -858,6 +881,11 @@ impl LabTools {
             }
             if Self::menu_item(ui, "New protocol", None) {
                 actions::new_protocol(&mut self.lab, &mut self.state);
+                self.save.dirty = true;
+                ui.close();
+            }
+            if Self::menu_item(ui, "New plate", None) {
+                actions::new_plate(&mut self.lab, &mut self.state);
                 self.save.dirty = true;
                 ui.close();
             }
@@ -913,8 +941,7 @@ impl LabTools {
         ui.menu_button("View", |ui| {
             ui.set_min_width(220.0);
             for (index, view) in View::ALL.into_iter().enumerate() {
-                let shortcut = format!("Ctrl+{}", index + 1);
-                if Self::menu_item(ui, view.label(), Some(&shortcut)) {
+                if Self::menu_item(ui, view.label(), Some(&shortcut_for(index))) {
                     self.state.view = view;
                     ui.close();
                 }
@@ -981,156 +1008,91 @@ impl LabTools {
             .iter()
             .filter(|t| t.done && !t.acknowledged)
             .count();
+        let width = if ui.ctx().content_rect().width() < 1000.0 {
+            168.0
+        } else {
+            200.0
+        };
 
         egui::Panel::left("nav")
             .resizable(false)
-            .exact_size(212.0)
+            .exact_size(width)
             .frame(
                 egui::Frame::NONE
                     .fill(p.panel)
-                    .inner_margin(Margin::symmetric(10, 10)),
+                    .inner_margin(Margin::symmetric(8, 8)),
             )
             .show(ui, |ui| {
-                ui.label(RichText::new("Workspace").size(10.5).color(p.muted));
-                ui.add_space(3.0);
-                for view in [View::Overview, View::Notebook, View::Protocols] {
-                    let shortcut = match view {
-                        View::Overview => Some("1"),
-                        View::Notebook => Some("2"),
-                        View::Protocols => Some("3"),
-                        _ => None,
-                    };
-                    if theme::nav_item(ui, view.label(), shortcut, self.state.view == view)
+                ui.spacing_mut().item_spacing.y = theme::SP_XS / 2.0;
+                let sections: [(&str, &[View]); 3] = [
+                    (
+                        "Records",
+                        &[
+                            View::Overview,
+                            View::Notebook,
+                            View::Protocols,
+                            View::Plates,
+                        ],
+                    ),
+                    (
+                        "Cells and materials",
+                        &[View::Culture, View::Stocks, View::Inventory],
+                    ),
+                    ("Bench", &[View::Timers, View::Calculators]),
+                ];
+                let mut chosen = None;
+                let mut item = |ui: &mut egui::Ui, view: View, alerts: usize| {
+                    let index = View::ALL.iter().position(|v| *v == view).unwrap_or(0);
+                    if theme::nav_item(ui, view.label(), alerts, self.state.view == view)
+                        .on_hover_text(shortcut_for(index))
                         .clicked()
                     {
-                        self.state.view = view;
-                        self.state.search.clear();
+                        chosen = Some(view);
+                    }
+                };
+                for (title, views) in sections {
+                    ui.add_space(theme::SP_MD);
+                    theme::caption(ui, title);
+                    for &view in views {
+                        let alerts = match view {
+                            View::Culture => needs_passage,
+                            View::Inventory => low,
+                            View::Timers => timers_done,
+                            _ => 0,
+                        };
+                        item(ui, view, alerts);
                     }
                 }
-
-                ui.add_space(12.0);
-                ui.label(RichText::new("Bench").size(10.5).color(p.muted));
-                ui.add_space(3.0);
-                for view in [View::Culture, View::Inventory, View::Stocks, View::Timers] {
-                    let badge = match view {
-                        View::Culture if needs_passage > 0 => Some(needs_passage.to_string()),
-                        View::Inventory if low > 0 => Some(low.to_string()),
-                        View::Timers if timers_done > 0 => Some(timers_done.to_string()),
-                        _ => None,
-                    };
-                    let shortcut = if badge.is_some() {
-                        None
-                    } else {
-                        match view {
-                            View::Culture => Some("4"),
-                            View::Inventory => Some("5"),
-                            View::Stocks => Some("6"),
-                            View::Timers => Some("7"),
-                            _ => None,
-                        }
-                    };
-                    let response =
-                        theme::nav_item(ui, view.label(), shortcut, self.state.view == view);
-                    if response.clicked() {
-                        self.state.view = view;
-                        self.state.search.clear();
-                    }
-                    if let Some(badge) = badge {
-                        let rect = response.rect;
-                        ui.painter().text(
-                            rect.right_center() + vec2(-10.0, 0.0),
-                            egui::Align2::RIGHT_CENTER,
-                            badge,
-                            FontId::proportional(10.0),
-                            p.accent,
-                        );
-                    }
+                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                    item(ui, View::Settings, 0);
+                    ui.separator();
+                });
+                if let Some(view) = chosen {
+                    self.state.view = view;
+                    self.state.search.clear();
                 }
-
-                ui.add_space(12.0);
-                ui.label(RichText::new("Utilities").size(10.5).color(p.muted));
-                ui.add_space(3.0);
-                if theme::nav_item(
-                    ui,
-                    View::Calculators.label(),
-                    Some("8"),
-                    self.state.view == View::Calculators,
-                )
-                .clicked()
-                {
-                    self.state.view = View::Calculators;
-                }
-
-                ui.add_space((ui.available_height() - 96.0).max(0.0));
-                ui.separator();
-                ui.add_space(4.0);
-                if theme::nav_item(ui, "Settings", Some("9"), self.state.view == View::Settings)
-                    .clicked()
-                {
-                    self.state.view = View::Settings;
-                }
-                ui.add_space(4.0);
-                let path = storage::short_path(&self.path);
-                let label = egui::Label::new(
-                    RichText::new(if self.read_only {
-                        "Example data — not saved".to_owned()
-                    } else {
-                        path
-                    })
-                    .size(10.0)
-                    .color(p.muted),
-                )
-                .truncate();
-                ui.add(label).on_hover_text(self.path.display().to_string());
             });
     }
 
-    fn status_bar(&mut self, ui: &mut egui::Ui) {
-        let p = theme::palette(ui);
-        egui::Panel::bottom("statusbar")
-            .frame(
-                egui::Frame::NONE
-                    .fill(p.panel)
-                    .inner_margin(Margin::symmetric(14, 4)),
+    /// Passing messages, floating so no screen has to reserve a row for them.
+    fn toast(&self, ctx: &egui::Context) {
+        let Some((message, until)) = &self.state.toast else {
+            return;
+        };
+        if Instant::now() >= *until {
+            return;
+        }
+        egui::Area::new(egui::Id::unique("toast"))
+            .anchor(
+                egui::Align2::RIGHT_BOTTOM,
+                vec2(-theme::SP_LG, -theme::SP_LG),
             )
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("{} · {}", self.lab.notebook.len(), "entries"))
-                            .size(10.5)
-                            .color(p.muted),
-                    );
-                    ui.label(RichText::new("·").size(10.0).color(p.line));
-                    ui.label(
-                        RichText::new(format!("{} cultures", self.lab.cultures.len()))
-                            .size(10.5)
-                            .color(p.muted),
-                    );
-                    ui.label(RichText::new("·").size(10.0).color(p.line));
-                    ui.label(
-                        RichText::new(format!("{} reagents", self.lab.reagents.len()))
-                            .size(10.5)
-                            .color(p.muted),
-                    );
-
-                    if let Some((message, until)) = &self.state.toast
-                        && Instant::now() < *until
-                    {
-                        ui.add_space(14.0);
-                        ui.label(RichText::new(message).size(10.5).color(p.accent));
-                    }
-
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(VERSION).size(10.0).color(p.muted));
-                        ui.add_space(8.0);
-                        if self.state.sidebar {
-                            ui.label(
-                                RichText::new("Ctrl+B hides the sidebar")
-                                    .size(10.0)
-                                    .color(p.muted),
-                            );
-                        }
-                    });
+            .order(egui::Order::Foreground)
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(420.0);
+                    ui.label(message);
                 });
             });
     }
@@ -1145,12 +1107,12 @@ impl LabTools {
                     .inner_margin(Margin::symmetric(14, 8)),
             )
             .show(ui, |ui| {
-                ui.label(RichText::new(err).size(12.0).color(p.bad));
+                ui.label(RichText::new(err).size(theme::T_LABEL).color(p.bad));
                 ui.label(
                     RichText::new(
                         "Saving is off: nothing you do here will be kept. Move or repair the file, then restart LabTools.",
                     )
-                    .size(12.0)
+                    .size(theme::T_LABEL)
                     .color(p.bad),
                 );
             });
@@ -1171,6 +1133,9 @@ impl LabTools {
                     }
                     View::Protocols => {
                         views::protocols::show(ui, &mut self.lab, &mut self.state, &mut dirty)
+                    }
+                    View::Plates => {
+                        views::plates::show(ui, &mut self.lab, &mut self.state, &mut dirty)
                     }
                     View::Culture => {
                         views::culture::show(ui, &mut self.lab, &mut self.state, &mut dirty)
@@ -1251,12 +1216,12 @@ impl LabTools {
             ui.set_max_width(380.0);
             ui.label(
                 RichText::new("Your changes are not saved")
-                    .size(16.0)
+                    .size(theme::T_TITLE)
                     .color(p.text),
             );
             ui.add_space(4.0);
             let err = self.save.error.as_deref().unwrap_or_default();
-            ui.label(RichText::new(err).size(12.5).color(p.muted));
+            ui.label(RichText::new(err).size(theme::T_LABEL).color(p.muted));
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 if theme::primary_button(ui, "Try again").clicked() {
@@ -1366,12 +1331,12 @@ impl LabTools {
 
         self.top_bar(ui);
         self.load_error_banner(ui);
-        self.status_bar(ui);
         if self.state.sidebar {
             self.nav(ui);
         }
         self.central(ui);
         self.resize_edges(ui);
+        self.toast(ui.ctx());
         self.modals(ui.ctx());
 
         if ui.ctx().input(|i| i.viewport().close_requested())
@@ -1410,11 +1375,24 @@ impl eframe::App for LabTools {
     }
 }
 
+/// The keys that open `View::ALL[index]`.
+fn shortcut_for(index: usize) -> String {
+    if index < 9 {
+        format!("Ctrl+{}", index + 1)
+    } else {
+        "Ctrl+,".to_owned()
+    }
+}
+
 fn shortcuts_modal(ctx: &egui::Context, open: &mut bool) {
     let p = theme::palette_for(ctx.style_of(ctx.theme()).visuals.dark_mode);
     let modal = egui::Modal::new(egui::Id::unique("shortcuts-modal")).show(ctx, |ui| {
         ui.set_max_width(430.0);
-        ui.label(RichText::new("Keyboard shortcuts").size(17.0).color(p.text));
+        ui.label(
+            RichText::new("Keyboard shortcuts")
+                .size(theme::T_TITLE)
+                .color(p.text),
+        );
         ui.add_space(10.0);
         egui::Grid::new("shortcuts-grid")
             .num_columns(2)
@@ -1426,13 +1404,21 @@ fn shortcuts_modal(ctx: &egui::Context, open: &mut bool) {
                     ("Preferences", "Ctrl+,"),
                     ("Toggle sidebar", "Ctrl+B"),
                     ("Jump to a section", "Ctrl+1…9"),
+                    ("Plate map: move / extend", "Arrows / Shift+arrows"),
+                    ("Plate map: toggle well, select all", "Space, Ctrl+A"),
+                    ("Plate map: label, clear, deselect", "Enter, Delete, Esc"),
                     ("Zoom the interface", "Ctrl + / − / 0"),
                     ("Close a dialog", "Esc"),
                 ];
                 for (label, keys) in rows {
-                    ui.label(RichText::new(label).size(12.0).color(p.text));
+                    ui.label(RichText::new(label).size(theme::T_LABEL).color(p.text));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(keys).size(11.0).monospace().color(p.muted));
+                        ui.label(
+                            RichText::new(keys)
+                                .size(theme::T_LABEL)
+                                .monospace()
+                                .color(p.muted),
+                        );
                     });
                     ui.end_row();
                 }
@@ -1451,20 +1437,20 @@ fn about_modal(ctx: &egui::Context, open: &mut bool) {
     let p = theme::palette_for(ctx.style_of(ctx.theme()).visuals.dark_mode);
     let modal = egui::Modal::new(egui::Id::unique("about-modal")).show(ctx, |ui| {
         ui.set_max_width(390.0);
-        ui.label(RichText::new("LabTools").size(19.0).color(p.text));
-        ui.label(RichText::new(VERSION).size(11.0).color(p.muted));
+        ui.label(RichText::new("LabTools").size(theme::T_TITLE).color(p.text));
+        ui.label(RichText::new(VERSION).size(theme::T_LABEL).color(p.muted));
         ui.add_space(10.0);
         ui.label(
             RichText::new(
                 "A local-first bench companion for molecular and cell biology labs. Notebook, protocols, cultures, reagents, freezer stocks and the calculations that come up every day — kept in one JSON file you own.",
             )
-            .size(12.5)
+            .size(theme::T_LABEL)
             .color(p.muted),
         );
         ui.add_space(10.0);
         ui.label(
             RichText::new("Data stays on this computer. No account, no sync, no telemetry.")
-                .size(11.0)
+                .size(theme::T_LABEL)
                 .color(p.muted),
         );
         ui.add_space(14.0);
@@ -1641,7 +1627,7 @@ mod session {
         assert_eq!(run.step, 1, "run should advance to the second step");
 
         // --- Start a bench timer. ---
-        keys(&mut h, Key::Num7);
+        keys(&mut h, Key::Num8);
         click(&mut h, "New timer", 0);
         type_into(&mut h, 0, "Blocking — 5% milk");
         click(&mut h, "Start timer", 0);
@@ -1652,7 +1638,7 @@ mod session {
         assert!(before_restart > 200, "5 min timer, got {before_restart}s");
 
         // --- Record a passage. ---
-        keys(&mut h, Key::Num4);
+        keys(&mut h, Key::Num5);
         click(&mut h, "Add a cell line", 0);
         assert_eq!(h.state().lab.cultures.len(), 1);
         type_into(&mut h, 1, "HeLa");
@@ -1747,7 +1733,7 @@ mod session {
         storage::save(&lab, &path).expect("seed a running timer");
 
         let mut h = open(path);
-        keys(&mut h, Key::Num7);
+        keys(&mut h, Key::Num8);
         assert!(
             h.state().lab.timers[0].done,
             "expired timer should be marked done"
@@ -1964,8 +1950,8 @@ mod session {
 
     #[test]
     fn a_newer_schema_is_refused() {
-        let error = assert_left_untouched("schema", r#"{"schema": 2, "name": "future"}"#);
-        assert!(error.contains("schema 2"), "{error}");
+        let error = assert_left_untouched("schema", r#"{"schema": 3, "name": "future"}"#);
+        assert!(error.contains("schema 3"), "{error}");
     }
 
     #[test]
@@ -2064,7 +2050,7 @@ mod session {
     // shows up as an empty box. One test per tab so every bad glyph is reported.
     fn calculator_tab(tab: &str) {
         let mut h = headless();
-        keys(&mut h, Key::Num8);
+        keys(&mut h, Key::Num9);
         click(&mut h, tab, 0);
         h.run_steps(2);
     }
@@ -2133,9 +2119,100 @@ mod session {
             Key::Num5,
             Key::Num6,
             Key::Num7,
+            Key::Num8,
             Key::Num9,
+            Key::Comma,
         ] {
             keys(&mut h, key);
         }
+    }
+
+    fn open_plates(tag: &str, size: egui::Vec2) -> H<'static> {
+        let mut h = open_sized(scratch(tag), size);
+        h.state_mut().lab = Lab::default();
+        actions::new_plate(&mut h.state_mut().lab, &mut UiState::default());
+        h.state_mut().state.view = View::Plates;
+        h.run_steps(4);
+        h
+    }
+
+    fn selected_wells(h: &H<'_>) -> usize {
+        h.state().state.plate.selected.len()
+    }
+
+    #[test]
+    fn a_well_is_clicked_extended_with_the_keyboard_and_labelled() {
+        let mut h = open_plates("plate-map", vec2(1400.0, 1000.0));
+        click(&mut h, "Well A1, empty", 0);
+        assert_eq!(selected_wells(&h), 1);
+        h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowRight);
+        h.run_steps(2);
+        h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowDown);
+        h.run_steps(2);
+        assert_eq!(selected_wells(&h), 4);
+
+        // Enter goes to Sample, a second Enter applies and returns to the grid.
+        keys_plain(&mut h, Key::Enter);
+        h.get_by_role_and_label(Role::TextInput, "Sample")
+            .type_text("siCtrl");
+        h.run_steps(2);
+        keys_plain(&mut h, Key::Enter);
+        let plate = &h.state().lab.plates[0];
+        assert_eq!(plate.wells.len(), 4);
+        assert_eq!(plate.well((1, 1)).unwrap().sample, "siCtrl");
+
+        keys_plain(&mut h, Key::ArrowRight);
+        assert_eq!(selected_wells(&h), 1, "focus should be back on the grid");
+        keys_plain(&mut h, Key::Escape);
+        assert_eq!(selected_wells(&h), 0);
+    }
+
+    fn keys_plain(h: &mut H<'_>, key: Key) {
+        h.key_press(key);
+        h.run_steps(3);
+    }
+
+    #[test]
+    fn apply_button_labels_the_selection_and_clearing_many_asks_first() {
+        let mut h = open_plates("plate-apply", vec2(1400.0, 1000.0));
+        click(&mut h, "Row A", 0);
+        assert_eq!(selected_wells(&h), 12);
+        let condition = h.get_by_role_and_label(Role::TextInput, "Condition");
+        condition.focus();
+        condition.type_text("24 h");
+        h.run_steps(3);
+        click(&mut h, "Apply to 12 wells", 0);
+        assert_eq!(h.state().lab.plates[0].wells.len(), 12);
+        click(&mut h, "24 h (12)", 0);
+        assert_eq!(selected_wells(&h), 12);
+        click(&mut h, "Clear wells", 0);
+        assert!(exists(&h, "Clear these wells?"));
+        click(&mut h, "Clear wells", 1);
+        assert!(h.state().lab.plates[0].wells.is_empty());
+    }
+
+    #[test]
+    fn dragging_selects_a_rectangle() {
+        let mut h = open_plates("plate-drag", vec2(1400.0, 1000.0));
+        let from = h.get_by_label("Well B2, empty").rect().center();
+        let to = h.get_by_label("Well D4, empty").rect().center();
+        h.hover_at(from);
+        h.run_steps(1);
+        h.drag_at(from);
+        h.run_steps(1);
+        h.hover_at(to);
+        h.run_steps(2);
+        h.drop_at(to);
+        h.run_steps(2);
+        assert_eq!(selected_wells(&h), 9);
+    }
+
+    #[test]
+    fn all_96_wells_fit_across_the_smallest_window() {
+        let h = open_plates("plate-small", vec2(MIN_WIDTH, MIN_HEIGHT));
+        let first = h.get_by_label("Well A1, empty").rect();
+        let last = h.get_by_label("Well H12, empty").rect();
+        assert!(first.left() > 0.0 && last.right() <= MIN_WIDTH, "{last:?}");
+        assert!(last.bottom() <= MIN_HEIGHT, "{last:?}");
     }
 }

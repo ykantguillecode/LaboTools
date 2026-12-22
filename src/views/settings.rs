@@ -30,7 +30,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                         }
                         theme::caption(
                             ui,
-                            "Used in the title bar and the status line. Rename it to match the room or group.",
+                            "Used in the title bar. Rename it to match the room or group.",
                         );
                     });
 
@@ -134,6 +134,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                             if ui.button("About LabTools").clicked() {
                                 st.show_about = true;
                             }
+                            theme::caption(ui, crate::app::VERSION);
                         });
                     });
 

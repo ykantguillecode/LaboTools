@@ -3,6 +3,7 @@ pub mod culture;
 pub mod dashboard;
 pub mod inventory;
 pub mod notebook;
+pub mod plates;
 pub mod protocols;
 pub mod settings;
 pub mod stocks;

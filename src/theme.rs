@@ -114,6 +114,39 @@ fn tone_bg(p: &Palette, tone: Tone) -> Color32 {
     }
 }
 
+pub const SP_XS: f32 = 4.0;
+pub const SP_SM: f32 = 8.0;
+pub const SP_MD: f32 = 12.0;
+pub const SP_LG: f32 = 16.0;
+pub const SP_XL: f32 = 24.0;
+
+/// Record or page title.
+pub const T_TITLE: f32 = 20.0;
+/// Group header, set in SemiBold.
+pub const T_SECTION: f32 = 14.0;
+pub const T_BODY: f32 = 14.0;
+/// Labels, metadata, badges.
+pub const T_LABEL: f32 = 12.0;
+
+pub const RADIUS: CornerRadius = CornerRadius::same(4);
+
+/// Well group fills, pale in light and deep in dark so body text reads on both.
+pub const WELL_COLOUR_NAMES: [&str; crate::model::WELL_COLOURS as usize] = [
+    "Blue", "Orange", "Green", "Yellow", "Purple", "Red", "Grey", "Indigo",
+];
+
+pub fn well_colour(dark: bool, index: u8) -> Color32 {
+    const LIGHT: [u32; 8] = [
+        0xa9d3f0, 0xf6c98a, 0x9fdcc4, 0xf0e487, 0xe3bfd6, 0xf3ad9a, 0xcbcfc6, 0xc1c0f0,
+    ];
+    const DARK: [u32; 8] = [
+        0x1f5273, 0x754c14, 0x1d5e47, 0x5e5610, 0x66385a, 0x7a3425, 0x4b514b, 0x413e7d,
+    ];
+    let set = if dark { DARK } else { LIGHT };
+    let [_, r, g, b] = set[usize::from(index) % set.len()].to_be_bytes();
+    Color32::from_rgb(r, g, b)
+}
+
 // Inter is bundled (assets/fonts, OFL) so the app looks the same on every machine.
 const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
 const INTER_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.ttf");
@@ -203,7 +236,12 @@ fn dark_theme(style: &mut Style, dark: bool) {
     visuals.hyperlink_color = p.accent;
     visuals.warn_fg_color = p.warn;
     visuals.error_fg_color = p.bad;
-    visuals.selection.bg_fill = p.accent;
+    // A tint, not the accent: selected labels keep the body text colour.
+    visuals.selection.bg_fill = if dark {
+        Color32::from_rgb(0x27, 0x55, 0x4d)
+    } else {
+        Color32::from_rgb(0xbf, 0xe3, 0xdc)
+    };
     visuals.selection.stroke = Stroke::new(1.0, p.accent);
     visuals.window_stroke = Stroke::new(1.0, p.line);
 
@@ -234,10 +272,10 @@ fn dark_theme(style: &mut Style, dark: bool) {
         &mut widgets.hovered,
         &mut widgets.active,
     ] {
-        w.corner_radius = CornerRadius::same(5);
+        w.corner_radius = RADIUS;
     }
 
-    style.spacing.item_spacing = vec2(8.0, 7.0);
+    style.spacing.item_spacing = vec2(SP_SM, SP_SM);
     style.spacing.button_padding = vec2(10.0, 5.0);
     style.spacing.interact_size = vec2(40.0, 26.0);
     style.spacing.indent = 16.0;
@@ -245,19 +283,22 @@ fn dark_theme(style: &mut Style, dark: bool) {
     style.animation_time = 0.12;
 
     style.text_styles = [
-        (TextStyle::Heading, display(21.0)),
-        (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
+        (TextStyle::Heading, display(T_TITLE)),
+        (
+            TextStyle::Body,
+            FontId::new(T_BODY, FontFamily::Proportional),
+        ),
         (
             TextStyle::Button,
-            FontId::new(13.5, FontFamily::Proportional),
+            FontId::new(T_BODY, FontFamily::Proportional),
         ),
         (
             TextStyle::Small,
-            FontId::new(11.0, FontFamily::Proportional),
+            FontId::new(T_LABEL, FontFamily::Proportional),
         ),
         (
             TextStyle::Monospace,
-            FontId::new(12.5, FontFamily::Monospace),
+            FontId::new(T_LABEL, FontFamily::Monospace),
         ),
     ]
     .into();
@@ -300,20 +341,29 @@ pub fn page_header(ui: &mut Ui, title: &str, subtitle: &str, right: impl FnOnce(
         ui,
         |ui| {
             ui.vertical(|ui| {
-                ui.label(RichText::new(title).font(display(22.0)).color(p.text));
+                ui.label(RichText::new(title).font(display(T_TITLE)).color(p.text));
                 if !subtitle.is_empty() {
-                    ui.label(RichText::new(subtitle).size(12.0).color(p.muted));
+                    ui.label(RichText::new(subtitle).size(T_LABEL).color(p.muted));
                 }
             });
         },
         right,
     );
-    ui.add_space(14.0);
+    ui.add_space(SP_MD);
 }
 
 pub fn caption(ui: &mut Ui, text: &str) {
     let p = palette(ui);
-    ui.label(RichText::new(text).size(11.0).color(p.muted));
+    ui.label(RichText::new(text).size(T_LABEL).color(p.muted));
+}
+
+/// A group header over a hairline: how forms and lists are grouped, not frames.
+pub fn section(ui: &mut Ui, title: &str) {
+    let p = palette(ui);
+    ui.add_space(SP_XL);
+    ui.label(RichText::new(title).font(display(T_SECTION)).color(p.text));
+    ui.separator();
+    ui.add_space(SP_XS);
 }
 
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -321,7 +371,7 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::NONE
         .fill(p.surface)
         .stroke(Stroke::new(1.0, p.line))
-        .corner_radius(CornerRadius::same(7))
+        .corner_radius(RADIUS)
         .inner_margin(Margin::same(14))
         .show(ui, add)
         .inner
@@ -332,7 +382,7 @@ pub fn soft_panel<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::NONE
         .fill(p.panel)
         .stroke(Stroke::new(1.0, p.line))
-        .corner_radius(CornerRadius::same(7))
+        .corner_radius(RADIUS)
         .inner_margin(Margin::same(12))
         .show(ui, add)
         .inner
@@ -340,10 +390,9 @@ pub fn soft_panel<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 pub fn field(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
     let p = palette(ui);
-    ui.label(RichText::new(label).size(11.0).color(p.muted));
-    ui.add_space(1.0);
+    ui.label(RichText::new(label).size(T_LABEL).color(p.muted));
     add(ui);
-    ui.add_space(7.0);
+    ui.add_space(SP_SM);
 }
 
 pub fn text(ui: &mut Ui, label: &str, value: &mut String) -> bool {
@@ -427,8 +476,7 @@ pub fn date_input(
         });
 
     let mut changed = false;
-    ui.label(RichText::new(label).size(11.0).color(p.muted));
-    ui.add_space(1.0);
+    ui.label(RichText::new(label).size(T_LABEL).color(p.muted));
     let mut row_changed = false;
     let mut focused = false;
     ui.horizontal(|ui| {
@@ -441,10 +489,7 @@ pub fn date_input(
         if response.changed() {
             row_changed = true;
         }
-        if ui
-            .add(egui::Button::new(RichText::new("Today").size(11.5)))
-            .clicked()
-        {
+        if ui.button("Today").clicked() {
             *value = Some(crate::model::today());
             buf = crate::model::today().format("%Y-%m-%d").to_string();
             row_changed = true;
@@ -465,7 +510,7 @@ pub fn date_input(
     if !trimmed.is_empty() && parsed.is_none() {
         ui.label(
             RichText::new("Use the format YYYY-MM-DD.")
-                .size(10.5)
+                .size(T_LABEL)
                 .color(p.bad),
         );
     } else if !focused && !row_changed {
@@ -473,7 +518,7 @@ pub fn date_input(
             .map(|d| d.format("%Y-%m-%d").to_string())
             .unwrap_or_default();
     }
-    ui.add_space(7.0);
+    ui.add_space(SP_SM);
     ui.data_mut(|d| d.insert_temp(id, buf));
     changed
 }
@@ -498,7 +543,7 @@ pub fn date_required(
 pub fn primary_button(ui: &mut Ui, label: &str) -> egui::Response {
     let p = palette(ui);
     ui.add(
-        egui::Button::new(RichText::new(label).size(13.0).color(p.on_accent))
+        egui::Button::new(RichText::new(label).color(p.on_accent))
             .fill(p.accent)
             .min_size(vec2(0.0, 28.0)),
     )
@@ -507,7 +552,7 @@ pub fn primary_button(ui: &mut Ui, label: &str) -> egui::Response {
 pub fn danger_button(ui: &mut Ui, label: &str) -> egui::Response {
     let p = palette(ui);
     ui.add(
-        egui::Button::new(RichText::new(label).size(12.5).color(p.bad))
+        egui::Button::new(RichText::new(label).color(p.bad))
             .fill(p.bad_soft)
             .stroke(Stroke::new(1.0, p.bad))
             .min_size(vec2(0.0, 26.0)),
@@ -518,10 +563,10 @@ pub fn badge(ui: &mut Ui, text: &str, tone: Tone) {
     let p = palette(ui);
     egui::Frame::NONE
         .fill(tone_bg(&p, tone))
-        .corner_radius(CornerRadius::same(4))
+        .corner_radius(RADIUS)
         .inner_margin(Margin::symmetric(6, 2))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).size(10.5).color(tone_fg(&p, tone)));
+            ui.label(RichText::new(text).size(T_LABEL).color(tone_fg(&p, tone)));
         });
 }
 
@@ -535,14 +580,18 @@ pub fn stat(ui: &mut Ui, value: &str, label: &str, note: &str, note_tone: Tone) 
     egui::Frame::NONE
         .fill(p.surface)
         .stroke(Stroke::new(1.0, p.line))
-        .corner_radius(CornerRadius::same(7))
+        .corner_radius(RADIUS)
         .inner_margin(Margin::same(12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(value).size(23.0).monospace().color(p.text));
-            ui.label(RichText::new(label).size(12.0).color(p.text));
+            ui.label(RichText::new(value).size(T_TITLE).monospace().color(p.text));
+            ui.label(RichText::new(label).size(T_LABEL).color(p.text));
             if !note.is_empty() {
-                ui.label(RichText::new(note).size(10.8).color(tone_fg(&p, note_tone)));
+                ui.label(
+                    RichText::new(note)
+                        .size(T_LABEL)
+                        .color(tone_fg(&p, note_tone)),
+                );
             }
         });
 }
@@ -550,11 +599,10 @@ pub fn stat(ui: &mut Ui, value: &str, label: &str, note: &str, note_tone: Tone) 
 pub fn empty_state(ui: &mut Ui, title: &str, body: &str, action: &str) -> bool {
     let p = palette(ui);
     let mut clicked = false;
-    card(ui, |ui| {
-        ui.label(RichText::new(title).size(15.0).color(p.text));
-        ui.add_space(2.0);
-        ui.label(RichText::new(body).size(12.5).color(p.muted));
-        ui.add_space(10.0);
+    ui.vertical(|ui| {
+        ui.label(RichText::new(title).font(display(T_SECTION)).color(p.text));
+        ui.label(RichText::new(body).size(T_LABEL).color(p.muted));
+        ui.add_space(SP_SM);
         clicked = primary_button(ui, action).clicked();
     });
     clicked
@@ -575,12 +623,12 @@ pub fn confirm(
     let mut confirmed = false;
     let modal = egui::Modal::new(egui::Id::unique(("confirm", id))).show(ctx, |ui| {
         ui.set_max_width(380.0);
-        ui.label(RichText::new(title).size(16.0).color(p.text));
-        ui.add_space(4.0);
-        ui.label(RichText::new(body).size(12.5).color(p.muted));
-        ui.add_space(14.0);
+        ui.label(RichText::new(title).font(display(T_SECTION)).color(p.text));
+        ui.add_space(SP_XS);
+        ui.label(RichText::new(body).color(p.muted));
+        ui.add_space(SP_LG);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let action_button = egui::Button::new(RichText::new(action).size(12.5).color(p.on_bad))
+            let action_button = egui::Button::new(RichText::new(action).color(p.on_bad))
                 .fill(p.bad)
                 .min_size(vec2(0.0, 28.0));
             if ui.add(action_button).clicked() {
@@ -635,7 +683,7 @@ pub fn list_item(
     };
     let painter = ui.painter();
     if bg != Color32::TRANSPARENT {
-        painter.rect_filled(rect, CornerRadius::same(5), bg);
+        painter.rect_filled(rect, RADIUS, bg);
     }
     if selected {
         let bar = egui::Rect::from_min_size(
@@ -647,16 +695,24 @@ pub fn list_item(
     if response.has_focus() {
         painter.rect_stroke(
             rect.shrink(1.0),
-            CornerRadius::same(5),
+            RADIUS,
             Stroke::new(1.0, p.accent),
             egui::StrokeKind::Inside,
         );
     }
 
     let text_right = rect.right() - 10.0;
-    let title_width = (text_right - 74.0) - (rect.left() + 10.0);
-    let title_font = FontId::proportional(13.5);
-    let meta_font = FontId::proportional(10.8);
+    let title_font = FontId::proportional(T_BODY);
+    let meta_font = FontId::proportional(T_LABEL);
+    // The right-hand text takes what it needs; title and meta get the rest.
+    let reserved = right.map_or(0.0, |(text, _)| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), meta_font.clone(), p.text)
+            .size()
+            .x
+            + SP_SM
+    });
+    let title_width = text_right - reserved - (rect.left() + 10.0);
     let title = elide(ui, title, &title_font, title_width);
     let meta = elide(ui, meta, &meta_font, title_width);
     ui.painter().text(
@@ -678,12 +734,11 @@ pub fn list_item(
             egui::pos2(text_right, rect.center().y),
             Align2::RIGHT_CENTER,
             right_text,
-            FontId::proportional(11.5),
+            FontId::proportional(T_LABEL),
             color,
         );
     }
 
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title.as_str()));
     response
 }
 
@@ -720,12 +775,7 @@ pub fn elide(ui: &Ui, text: &str, font: &FontId, max_width: f32) -> String {
     }
 }
 
-pub fn nav_item(
-    ui: &mut Ui,
-    label: &str,
-    shortcut: Option<&str>,
-    selected: bool,
-) -> egui::Response {
+pub fn nav_item(ui: &mut Ui, label: &str, alerts: usize, selected: bool) -> egui::Response {
     let p = palette(ui);
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 29.0), Sense::hover());
@@ -734,8 +784,7 @@ pub fn nav_item(
         .on_hover_cursor(egui::CursorIcon::PointingHand);
 
     if selected {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(5), p.accent_soft);
+        ui.painter().rect_filled(rect, RADIUS, p.accent_soft);
         let bar = egui::Rect::from_min_size(
             rect.left_top() + vec2(0.0, 7.0),
             vec2(2.0, rect.height() - 14.0),
@@ -743,13 +792,12 @@ pub fn nav_item(
         ui.painter()
             .rect_filled(bar, CornerRadius::same(1), p.accent);
     } else if response.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(5), p.hover);
+        ui.painter().rect_filled(rect, RADIUS, p.hover);
     }
     if response.has_focus() {
         ui.painter().rect_stroke(
             rect.shrink(1.0),
-            CornerRadius::same(5),
+            RADIUS,
             Stroke::new(1.0, p.accent),
             egui::StrokeKind::Inside,
         );
@@ -760,19 +808,19 @@ pub fn nav_item(
         rect.left_center() + vec2(12.0, 0.0),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(13.5),
+        FontId::proportional(T_BODY),
         color,
     );
-    if let Some(shortcut) = shortcut {
+    if alerts > 0 {
         ui.painter().text(
-            rect.right_center() + vec2(-8.0, 0.0),
+            rect.right_center() + vec2(-SP_SM, 0.0),
             Align2::RIGHT_CENTER,
-            shortcut,
-            FontId::proportional(10.0),
-            p.muted,
+            alerts,
+            FontId::proportional(T_LABEL),
+            p.warn,
         );
     }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
     response
 }
 
@@ -786,7 +834,7 @@ pub fn tabs<T: Copy + PartialEq>(ui: &mut Ui, current: &mut T, items: &[(T, &str
         for (value, label) in items {
             let selected = *current == *value;
             let response = ui.add(
-                egui::Button::new(RichText::new(*label).size(12.5).color(if selected {
+                egui::Button::new(RichText::new(*label).color(if selected {
                     p.on_accent
                 } else {
                     p.muted

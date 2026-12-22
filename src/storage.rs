@@ -50,7 +50,10 @@ fn parse(text: &str) -> Result<Lab, String> {
             "it uses schema {schema}, newer than the {SCHEMA} this version supports"
         ));
     }
-    serde_json::from_str(text).map_err(|err| err.to_string())
+    let mut lab: Lab = serde_json::from_str(text).map_err(|err| err.to_string())?;
+    // An older file is rewritten as the current schema, never as its old one.
+    lab.schema = SCHEMA;
+    Ok(lab)
 }
 
 pub fn save(lab: &Lab, path: &Path) -> Result<(), String> {
@@ -127,4 +130,34 @@ pub fn short_path(path: &Path) -> String {
         }
     }
     full
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_v1_file_loads_and_is_upgraded() {
+        let lab = parse(r#"{"schema": 1, "name": "old", "reagents": [{"name": "Tris"}]}"#).unwrap();
+        assert_eq!(lab.schema, SCHEMA);
+        assert!(lab.plates.is_empty() && lab.freezes.is_empty());
+        let saved = serde_json::to_value(&lab).unwrap();
+        assert_eq!(saved["schema"], 2);
+    }
+
+    #[test]
+    fn a_future_schema_is_rejected() {
+        assert!(parse(r#"{"schema": 3}"#).unwrap_err().contains("schema 3"));
+    }
+
+    #[test]
+    fn plates_and_vials_round_trip() {
+        let lab = Lab::demo();
+        let text = serde_json::to_string(&lab).unwrap();
+        let back = parse(&text).unwrap();
+        assert_eq!(back.plates[0].wells, lab.plates[0].wells);
+        assert_eq!(back.freezes.len(), lab.freezes.len());
+        assert_eq!(back.freezes[0].remaining(), lab.freezes[0].remaining());
+        assert_eq!(back.freezes[1].viability, None);
+    }
 }

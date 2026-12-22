@@ -38,7 +38,7 @@ fn main() -> eframe::Result {
                      Development flags:\n  \
                      --demo              open the example lab without touching your data\n  \
                      --snapshot PATH     render one frame to PATH and exit\n  \
-                     --view NAME         overview, notebook, protocols, culture, inventory, stocks, timers, calculators, settings\n  \
+                     --view NAME         overview, notebook, protocols, plates, culture, inventory, stocks, timers, calculators, settings\n  \
                      --theme NAME        light, dark or system\n  \
                      --size WxH          window size, e.g. 1000x700\n"
                 );
@@ -61,7 +61,7 @@ fn main() -> eframe::Result {
             } else {
                 [1280.0, 840.0]
             }))
-            .with_min_inner_size([960.0, 620.0]),
+            .with_min_inner_size([app::MIN_WIDTH, app::MIN_HEIGHT]),
         ..Default::default()
     };
 

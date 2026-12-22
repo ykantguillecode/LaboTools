@@ -189,7 +189,13 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                     };
                     let culture = &mut lab.cultures[index];
 
+                    // Button first, so the title and badges wrap in what is left.
                     ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                            if theme::primary_button(ui, "Record passage").clicked() {
+                                open_passage = true;
+                                passage_vessel = culture.vessel.clone();
+                            }
                         ui.vertical(|ui| {
                             let response = ui.add(
                                 egui::TextEdit::singleline(&mut culture.line)
@@ -205,6 +211,10 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                                 response.request_focus();
                                 request_focus = false;
                             }
+                        });
+                        });
+                    });
+
                             ui.horizontal_wrapped(|ui| {
                                 theme::badge(
                                     ui,
@@ -228,15 +238,6 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                                     );
                                 }
                             });
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if theme::primary_button(ui, "Record passage").clicked() {
-                                open_passage = true;
-                                passage_vessel = culture.vessel.clone();
-                            }
-                        });
-                    });
-
                     ui.add_space(10.0);
                     ui.separator();
                     ui.add_space(10.0);
@@ -451,7 +452,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             "Its passage history in the notebook stays, but the culture record is removed.",
             "Remove line",
         ) {
-            lab.cultures.retain(|c| c.id != culture_id);
+            lab.delete_culture(culture_id);
             st.selected_culture = None;
             st.confirm_culture = None;
             *dirty = true;

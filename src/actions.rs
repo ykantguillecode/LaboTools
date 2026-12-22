@@ -4,7 +4,7 @@ use chrono::Local;
 
 use crate::app::{UiState, View};
 use crate::model::{
-    Culture, CultureStatus, Lab, Note, NoteStatus, Protocol, Reagent, Stock, today,
+    Culture, CultureStatus, Lab, Note, NoteStatus, Plate, Protocol, Reagent, Stock, today,
 };
 
 pub fn new_note(lab: &mut Lab, st: &mut UiState) {
@@ -38,6 +38,19 @@ pub fn new_protocol(lab: &mut Lab, st: &mut UiState) {
     lab.protocols.push(protocol);
     st.view = View::Protocols;
     st.selected_protocol = Some(id);
+    st.search.clear();
+    st.focus_title = Some(id);
+}
+
+pub fn new_plate(lab: &mut Lab, st: &mut UiState) {
+    let id = lab.new_id();
+    lab.plates.push(Plate {
+        id,
+        date: today(),
+        ..Plate::default()
+    });
+    st.view = View::Plates;
+    st.selected_plate = Some(id);
     st.search.clear();
     st.focus_title = Some(id);
 }

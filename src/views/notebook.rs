@@ -200,6 +200,14 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         .and_then(|pid| lab.protocol_name(pid))
         .map(str::to_owned);
 
+    let plates: Vec<(u64, String)> = lab
+        .plates
+        .iter()
+        .filter(|p| p.note_id == Some(id))
+        .map(|p| (p.id, p.display_name().to_owned()))
+        .collect();
+    let mut open_plate = None;
+
     let mut request_focus = st.focus_title == Some(id);
     let mut delete_requested = false;
 
@@ -320,7 +328,19 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                         ui.add_space(6.0);
                     }
 
-                    ui.label(RichText::new("Notes").size(11.0).color(p.muted));
+                    if !plates.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            theme::caption(ui, "Plates:");
+                            for (plate, name) in &plates {
+                                if ui.link(name).clicked() {
+                                    open_plate = Some(*plate);
+                                }
+                            }
+                        });
+                        ui.add_space(theme::SP_SM);
+                    }
+
+                    ui.label(RichText::new("Notes").size(theme::T_LABEL).color(p.muted));
                     ui.add_space(2.0);
                     if ui
                         .add(
@@ -358,6 +378,10 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     if st.focus_title == Some(id) {
         st.focus_title = None;
     }
+    if let Some(plate) = open_plate {
+        st.view = crate::app::View::Plates;
+        st.selected_plate = Some(plate);
+    }
     if delete_requested {
         st.confirm_note = Some(id);
     }
@@ -372,7 +396,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             "The entry and its text will be removed. This cannot be undone.",
             "Delete entry",
         ) {
-            lab.notebook.retain(|n| n.id != delete_id);
+            lab.delete_note(delete_id);
             if st.selected_note == Some(delete_id) {
                 st.selected_note = lab
                     .notebook
