@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build an .rpm for LabTools: dist/labtools-<version>-1.<arch>.rpm
+# Build an .rpm for Severo: dist/severo-<version>-1.<arch>.rpm
 set -euo pipefail
 
 source "$(dirname "$0")/common.sh"
@@ -10,24 +10,26 @@ cargo build --release --manifest-path "$root/Cargo.toml"
 top="$(mktemp -d)"
 trap 'rm -rf "$top"' EXIT
 stage="$top/stage"
-install -Dsm755 "$target_dir/release/labtools" "$stage/usr/bin/labtools"
-install -Dm644 "$root/packaging/labtools.desktop" "$stage/usr/share/applications/labtools.desktop"
-install -Dm644 "$root/packaging/labtools.svg" \
-    "$stage/usr/share/icons/hicolor/scalable/apps/labtools.svg"
-install_licenses "$stage/usr/share/licenses/labtools"
+install -Dsm755 "$target_dir/release/severo" "$stage/usr/bin/severo"
+install -Dm644 "$root/packaging/severo.desktop" "$stage/usr/share/applications/severo.desktop"
+install -Dm644 "$root/packaging/severo.svg" \
+    "$stage/usr/share/icons/hicolor/scalable/apps/severo.svg"
+install_licenses "$stage/usr/share/licenses/severo"
 
 # Libraries loaded with dlopen (winit, wgpu, fontique) are listed by soname,
 # which resolves on Fedora and openSUSE alike. Linked ones are detected by rpm.
-cat > "$top/labtools.spec" <<SPEC
+cat > "$top/severo.spec" <<SPEC
 %global debug_package %{nil}
 %global _build_id_links none
 
-Name:     labtools
+Name:     severo
 Version:  $pkg_version
 Release:  1
+Obsoletes: labtools < %{version}-%{release}
+Provides:  labtools = %{version}-%{release}
 Summary:  Local lab notebook and bench tools
 License:  GPL-3.0-only
-URL:      https://github.com/ykantguillecode/LaboTools
+URL:      https://github.com/ykantguillecode/Severo
 $(printf 'Requires: %s()(64bit)\n' libX11.so.6 libX11-xcb.so.1 libxcb.so.1 libXcursor.so.1 \
     libXi.so.6 libxkbcommon.so.0 libxkbcommon-x11.so.0 libwayland-client.so.0 \
     libwayland-egl.so.1 libEGL.so.1 libGL.so.1 libfontconfig.so.1)
@@ -43,12 +45,12 @@ in one JSON file on this machine; nothing leaves it.
 cp -a "$stage/." %{buildroot}/
 
 %files
-/usr/bin/labtools
-/usr/share/applications/labtools.desktop
-/usr/share/icons/hicolor/scalable/apps/labtools.svg
-%license /usr/share/licenses/labtools/LICENSE
-%license /usr/share/licenses/labtools/LICENSE-Inter.txt
+/usr/bin/severo
+/usr/share/applications/severo.desktop
+/usr/share/icons/hicolor/scalable/apps/severo.svg
+%license /usr/share/licenses/severo/LICENSE
+%license /usr/share/licenses/severo/LICENSE-Inter.txt
 SPEC
 
-rpmbuild -bb --define "_topdir $top" "$top/labtools.spec"
-cp "$top/RPMS/$arch/"*.rpm "$dist/labtools-${version}-1.${arch}.rpm"
+rpmbuild -bb --define "_topdir $top" "$top/severo.spec"
+cp "$top/RPMS/$arch/"*.rpm "$dist/severo-${version}-1.${arch}.rpm"

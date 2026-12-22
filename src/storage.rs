@@ -7,10 +7,22 @@ use std::path::{Path, PathBuf};
 use crate::lab::{Lab, SCHEMA};
 
 pub fn data_path() -> PathBuf {
-    if let Some(path) = std::env::var_os("LABTOOLS_DATA") {
-        return PathBuf::from(path);
-    }
+    env_data().unwrap_or_else(|| default_data("severo"))
+}
 
+/// Where LabTools, the former name, kept the lab. `None` when the file was
+/// chosen by hand, so there is nothing to migrate.
+pub fn legacy_data_path() -> Option<PathBuf> {
+    env_data().is_none().then(|| default_data("labtools"))
+}
+
+fn env_data() -> Option<PathBuf> {
+    std::env::var_os("SEVERO_DATA")
+        .or_else(|| std::env::var_os("LABTOOLS_DATA"))
+        .map(PathBuf::from)
+}
+
+fn default_data(app: &str) -> PathBuf {
     let base = if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from)
     } else if cfg!(target_os = "macos") {
@@ -22,7 +34,60 @@ pub fn data_path() -> PathBuf {
     }
     .unwrap_or_else(|| PathBuf::from("."));
 
-    base.join("labtools").join("lab.json")
+    base.join(app).join("lab.json")
+}
+
+/// Copies the lab at `old`, and its backups, to `new` unless `new` is already
+/// there. The originals are only read. `lab.json` goes last, so an interrupted
+/// copy is taken up again on the next start.
+pub fn migrate(old: &Path, new: &Path) -> Result<(), String> {
+    let fail = |err: &dyn std::fmt::Display| {
+        format!(
+            "Could not copy your LabTools data from {} to {}: {err}. The originals were left untouched.",
+            old.display(),
+            new.display()
+        )
+    };
+    match new.symlink_metadata() {
+        Ok(_) => return Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(fail(&err)),
+    }
+    if load(old).map_err(|err| fail(&err))?.is_none() {
+        // A link to a drive that is not there is data, not an empty lab.
+        return match old.symlink_metadata() {
+            Ok(_) => Err(fail(&"the file it links to is missing")),
+            Err(_) => Ok(()),
+        };
+    }
+    copy_backups(&backups_dir(old), &backups_dir(new))
+        .and_then(|()| copy_atomically(old, new))
+        .map_err(|err| fail(&err))
+}
+
+fn copy_backups(from: &Path, to: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(from) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    fs::create_dir_all(to)?;
+    for entry in entries {
+        let entry = entry?;
+        let dest = to.join(entry.file_name());
+        if entry.path().is_file() && !dest.try_exists()? {
+            copy_atomically(&entry.path(), &dest)?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_atomically(from: &Path, to: &Path) -> io::Result<()> {
+    let tmp = to.with_extension("json.tmp");
+    let _ = fs::remove_file(&tmp);
+    fs::copy(from, &tmp)?;
+    fs::File::open(&tmp)?.sync_all()?;
+    fs::rename(&tmp, to)
 }
 
 /// Held for the whole session: two windows saving one file would silently erase
@@ -38,7 +103,7 @@ pub fn lock(data: &Path) -> Result<Option<fs::File>, String> {
     };
     match file.try_lock() {
         Err(fs::TryLockError::WouldBlock) => {
-            Err("Another LabTools window has this lab open.".to_owned())
+            Err("Another Severo window has this lab open.".to_owned())
         }
         // shortcut: a filesystem without locks runs unprotected.
         _ => Ok(Some(file)),
@@ -140,7 +205,7 @@ fn write_backup(text: &str, data: &Path) -> Result<PathBuf, String> {
         } else {
             format!("-{n:03}")
         };
-        let path = dir.join(format!("labtools-{stamp}{suffix}.json"));
+        let path = dir.join(format!("severo-{stamp}{suffix}.json"));
         match fs::File::create_new(&path) {
             Ok(file) => return write_synced(file, text).map(|()| path).map_err(fail),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => n += 1,
@@ -157,6 +222,7 @@ pub fn backups(data: &Path) -> Vec<PathBuf> {
         .filter_map(|entry| Some(entry.ok()?.path()))
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
         .collect();
+    // Migrated `labtools-` backups sort as older than every `severo-` one.
     // By stem, so `…-002` sorts after the first backup of the same second.
     found.sort_by_key(|path| std::cmp::Reverse(path.file_stem().map(|s| s.to_owned())));
     found
@@ -189,7 +255,7 @@ mod tests {
 
     #[test]
     fn an_old_schema_file_is_copied_before_the_first_save() {
-        let dir = std::env::temp_dir().join("labtools-storage-migrate");
+        let dir = std::env::temp_dir().join("severo-storage-migrate");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("lab.json");
@@ -207,7 +273,7 @@ mod tests {
     #[test]
     fn the_lab_file_format_does_not_change() {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/lab-schema2.json");
-        let dir = std::env::temp_dir().join("labtools-storage-format");
+        let dir = std::env::temp_dir().join("severo-storage-format");
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("lab.json");
         save(&load(&fixture).unwrap().unwrap(), &path).unwrap();

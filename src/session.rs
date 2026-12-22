@@ -42,9 +42,10 @@ pub struct Session {
 }
 
 impl Session {
-    /// Loads the lab at `path`, or the example lab when `demo` is set. A file
-    /// that cannot be loaded leaves the app unable to write to it.
-    pub fn open(path: PathBuf, demo: bool) -> Self {
+    /// Loads the lab at `path`, or the example lab when `demo` is set, first
+    /// copying it from `legacy` if `path` has none. A file that cannot be copied
+    /// or loaded leaves the app unable to write to it.
+    pub fn open(path: PathBuf, legacy: Option<&Path>, demo: bool) -> Self {
         // Taken before loading, so the file read is the file we own.
         let (lock, locked) = match (!demo).then(|| storage::lock(&path)) {
             Some(Ok(lock)) => (lock, None),
@@ -54,7 +55,12 @@ impl Session {
         let (lab, load_error) = if demo {
             (demo::lab(), None)
         } else {
-            match storage::load(&path) {
+            // Without the lock, the window that has it does the copying.
+            let migrated = match legacy {
+                Some(old) if locked.is_none() => storage::migrate(old, &path),
+                _ => Ok(()),
+            };
+            match migrated.and_then(|()| storage::load(&path)) {
                 Ok(lab) => (lab.unwrap_or_default(), None),
                 Err(err) => (Lab::default(), Some(err)),
             }
@@ -237,6 +243,7 @@ mod tests {
     use crate::test_window::{H, app_at, click, demo_window, exists, keys, open, scratch, settle};
     use egui::Key;
     use egui_kittest::kittest::Queryable;
+    use std::path::{Path, PathBuf};
 
     /// Opens `text` as the lab file, edits, autosaves and presses Ctrl+S.
     fn assert_left_untouched(tag: &str, text: &str) -> String {
@@ -339,7 +346,7 @@ mod tests {
     #[test]
     fn a_backup_restores_the_same_content() {
         let path = scratch("restore");
-        let mut session = Session::open(path.clone(), false);
+        let mut session = Session::open(path.clone(), None, false);
         session.lab = demo::lab();
         let before = content(&session.lab);
 
@@ -366,12 +373,74 @@ mod tests {
     fn nothing_is_destroyed_when_the_backup_fails() {
         let path = scratch("backup-fails");
         std::fs::write(storage::backups_dir(&path), "in the way").unwrap();
-        let mut session = Session::open(path.clone(), false);
+        let mut session = Session::open(path.clone(), None, false);
         session.lab = demo::lab();
         let before = content(&session.lab);
         assert!(session.clear().is_err());
         assert!(session.load_example().is_err());
         assert_eq!(content(&session.lab), before);
+    }
+
+    /// An old LabTools folder with a lab and a backup, and the new, absent path.
+    fn legacy(tag: &str, text: &str) -> (PathBuf, PathBuf) {
+        let root = scratch(tag).with_file_name("migration");
+        let _ = std::fs::remove_dir_all(&root);
+        let old = root.join("labtools/lab.json");
+        std::fs::create_dir_all(storage::backups_dir(&old)).unwrap();
+        std::fs::write(&old, text).unwrap();
+        std::fs::write(storage::backups_dir(&old).join("labtools-1.json"), "kept").unwrap();
+        (old, root.join("severo/lab.json"))
+    }
+
+    fn assert_originals(old: &Path, text: &str) {
+        assert_eq!(std::fs::read(old).unwrap(), text.as_bytes());
+        let backup = storage::backups_dir(old).join("labtools-1.json");
+        assert_eq!(std::fs::read(backup).unwrap(), b"kept");
+    }
+
+    const OLD: &str = r#"{"schema": 2, "name": "old lab"}"#;
+
+    #[test]
+    fn a_labtools_lab_is_copied_on_first_run() {
+        let (old, new) = legacy("migrates", OLD);
+        let session = Session::open(new.clone(), Some(&old), false);
+        assert!(session.writable());
+        assert_eq!(session.lab.name, "old lab");
+        assert_eq!(std::fs::read(&new).unwrap(), OLD.as_bytes());
+        let backup = storage::backups_dir(&new).join("labtools-1.json");
+        assert_eq!(std::fs::read(backup).unwrap(), b"kept");
+        assert_originals(&old, OLD);
+    }
+
+    #[test]
+    fn existing_severo_data_is_not_overwritten() {
+        let (old, new) = legacy("existing", OLD);
+        let current = r#"{"schema": 2, "name": "new lab"}"#;
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        std::fs::write(&new, current).unwrap();
+        let session = Session::open(new.clone(), Some(&old), false);
+        assert_eq!(session.lab.name, "new lab");
+        assert_eq!(std::fs::read(&new).unwrap(), current.as_bytes());
+        assert_originals(&old, OLD);
+    }
+
+    #[test]
+    fn a_failed_migration_is_read_only() {
+        for (tag, text, block) in [("copy-fails", OLD, true), ("old-corrupt", "{ half", false)] {
+            let (old, new) = legacy(tag, text);
+            if block {
+                std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+                std::fs::write(storage::backups_dir(&new), "in the way").unwrap();
+            }
+            let mut session = Session::open(new.clone(), Some(&old), false);
+            assert!(
+                !session.writable() && session.load_error().is_some(),
+                "{tag}"
+            );
+            session.persist();
+            assert!(!new.exists(), "{tag}");
+            assert_originals(&old, text);
+        }
     }
 
     #[test]

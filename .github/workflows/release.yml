@@ -78,10 +78,12 @@ jobs:
         run: |
           (cd dist && sha256sum -- * > ../SHA256SUMS) && mv SHA256SUMS dist/
           cat > notes.md <<'NOTES'
-          LabTools packages:
+          Severo packages:
 
           - Linux: `.deb` (Debian/Ubuntu), `.rpm` (Fedora/openSUSE), `.AppImage` (x86_64).
-          - macOS 11+: universal `.dmg` (Apple Silicon and Intel). Drag LabTools to Applications.
+          - macOS 11+: universal `.dmg` (Apple Silicon and Intel). Drag Severo to Applications.
+
+          Severo is the new name of LabTools. Your data is copied automatically on first run.
 
           The macOS app is not notarized: the first time, right-click it and choose Open
           (on macOS 15 or later: System Settings > Privacy & Security > Open Anyway).
@@ -91,4 +93,4 @@ jobs:
           flags=()
           case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
-            --title "LabTools ${GITHUB_REF_NAME#v}" --notes-file notes.md "${flags[@]}"
+            --title "Severo ${GITHUB_REF_NAME#v}" --notes-file notes.md "${flags[@]}"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# macOS only. Build dist/LabTools-<version>-universal.dmg (Apple Silicon + Intel).
+# macOS only. Build dist/Severo-<version>-universal.dmg (Apple Silicon + Intel).
 # Needs rsvg-convert (brew install librsvg) and both Rust targets.
 set -euo pipefail
 
@@ -15,31 +15,31 @@ done
 stage="$(mktemp -d)"
 work="$(mktemp -d)"
 trap 'rm -rf "$stage" "$work"' EXIT
-app="$stage/LabTools.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/labtools.iconset"
+app="$stage/Severo.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/severo.iconset"
 
-lipo -create -output "$app/Contents/MacOS/labtools" \
-    "$target_dir/aarch64-apple-darwin/release/labtools" \
-    "$target_dir/x86_64-apple-darwin/release/labtools"
+lipo -create -output "$app/Contents/MacOS/severo" \
+    "$target_dir/aarch64-apple-darwin/release/severo" \
+    "$target_dir/x86_64-apple-darwin/release/severo"
 
 for size in 16 32 128 256 512; do
-    rsvg-convert -w "$size" -h "$size" "$root/packaging/labtools.svg" \
-        -o "$work/labtools.iconset/icon_${size}x${size}.png"
-    rsvg-convert -w $((size * 2)) -h $((size * 2)) "$root/packaging/labtools.svg" \
-        -o "$work/labtools.iconset/icon_${size}x${size}@2x.png"
+    rsvg-convert -w "$size" -h "$size" "$root/packaging/severo.svg" \
+        -o "$work/severo.iconset/icon_${size}x${size}.png"
+    rsvg-convert -w $((size * 2)) -h $((size * 2)) "$root/packaging/severo.svg" \
+        -o "$work/severo.iconset/icon_${size}x${size}@2x.png"
 done
-iconutil -c icns "$work/labtools.iconset" -o "$app/Contents/Resources/labtools.icns"
+iconutil -c icns "$work/severo.iconset" -o "$app/Contents/Resources/severo.icns"
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>LabTools</string>
-    <key>CFBundleDisplayName</key><string>LabTools</string>
-    <key>CFBundleIdentifier</key><string>io.github.ykantguillecode.labtools</string>
-    <key>CFBundleExecutable</key><string>labtools</string>
-    <key>CFBundleIconFile</key><string>labtools</string>
+    <key>CFBundleName</key><string>Severo</string>
+    <key>CFBundleDisplayName</key><string>Severo</string>
+    <key>CFBundleIdentifier</key><string>io.github.ykantguillecode.severo</string>
+    <key>CFBundleExecutable</key><string>severo</string>
+    <key>CFBundleIconFile</key><string>severo</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$plist_version</string>
     <key>CFBundleVersion</key><string>$plist_version</string>
@@ -57,5 +57,5 @@ codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 
 ln -s /Applications "$stage/Applications"
-hdiutil create -volname LabTools -srcfolder "$stage" -ov -format UDZO \
-    "$dist/LabTools-${version}-universal.dmg"
+hdiutil create -volname Severo -srcfolder "$stage" -ov -format UDZO \
+    "$dist/Severo-${version}-universal.dmg"

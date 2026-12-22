@@ -8,25 +8,25 @@ use egui::{Key, Modifiers, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{By, Queryable};
 
-use crate::app::LabTools;
+use crate::app::Severo;
 
-pub(crate) type H<'a> = Harness<'a, LabTools>;
+pub(crate) type H<'a> = Harness<'a, Severo>;
 
 pub(crate) fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("labtools-session-{tag}"));
+    let dir = std::env::temp_dir().join(format!("severo-session-{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch dir");
     dir.join("lab.json")
 }
 
-pub(crate) fn app_at(path: &Path) -> LabTools {
-    LabTools::for_test(path, false)
+pub(crate) fn app_at(path: &Path) -> Severo {
+    Severo::for_test(path, false)
 }
 
-fn window(app: LabTools, size: egui::Vec2) -> H<'static> {
+fn window(app: Severo, size: egui::Vec2) -> H<'static> {
     let mut h = Harness::builder()
         .with_size(size)
-        .build_ui_state(|ui, app: &mut LabTools| app.ui_root(ui), app);
+        .build_ui_state(|ui, app: &mut Severo| app.ui_root(ui), app);
     h.run_steps(4);
     h
 }
@@ -110,7 +110,7 @@ pub(crate) fn settle(h: &mut H<'_>) {
 /// A window on the example lab, which has no file.
 pub(crate) fn demo_window() -> H<'static> {
     window(
-        LabTools::for_test(&unique("demo"), true),
+        Severo::for_test(&unique("demo"), true),
         vec2(1400.0, 1000.0),
     )
 }

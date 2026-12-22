@@ -50,8 +50,8 @@ fn main() -> eframe::Result {
             }
             "--help" | "-h" => {
                 println!(
-                    "LabTools — local lab notebook and bench tools\n\n\
-                     Usage: labtools [--demo] [--theme dark|light] [--view NAME]\n\n\
+                    "Severo — local lab notebook and bench tools\n\n\
+                     Usage: severo [--demo] [--theme dark|light] [--view NAME]\n\n\
                      Development flags:\n  \
                      --demo              open the example lab without touching your data\n  \
                      --snapshot PATH     render one frame to PATH and exit\n  \
@@ -68,10 +68,10 @@ fn main() -> eframe::Result {
     let snapshot = launch.snapshot.is_some();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("LabTools")
-            // Matches StartupWMClass in packaging/labtools.desktop, so the shell
+            .with_title("Severo")
+            // Matches StartupWMClass in packaging/severo.desktop, so the shell
             // groups the window with the launcher.
-            .with_app_id("labtools")
+            .with_app_id("severo")
             .with_decorations(false)
             .with_inner_size(launch.size.unwrap_or(if snapshot {
                 [1400.0, 900.0]
@@ -83,8 +83,8 @@ fn main() -> eframe::Result {
     };
 
     eframe::run_native(
-        "LabTools",
+        "Severo",
         options,
-        Box::new(move |cc| Ok(Box::new(app::LabTools::new(cc, launch)))),
+        Box::new(move |cc| Ok(Box::new(app::Severo::new(cc, launch)))),
     )
 }
