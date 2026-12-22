@@ -2107,6 +2107,31 @@ mod session {
     }
 
     #[test]
+    fn what_is_typed_in_the_passage_dialog_is_recorded() {
+        let mut h = headless();
+        keys(&mut h, Key::Num5);
+        click(&mut h, "Add a cell line", 0);
+        click(&mut h, "Record passage", 0);
+        h.get_by_value("1:4").click();
+        h.run_steps(3);
+        click(&mut h, "1:10", 0);
+        // The dialog's two inputs come after the screen's.
+        let count = inputs(&h);
+        type_into(&mut h, count - 2, "T175");
+        type_into(&mut h, count - 1, "looks healthy");
+        click(&mut h, "Record passage", 1);
+
+        let lab = &h.state().lab;
+        assert!(lab.cultures[0].vessel.contains("T175"));
+        let body = &lab.notebook[0].body;
+        assert!(body.starts_with("Split 1:10 into "), "{body}");
+        assert!(
+            body.contains("T175") && body.ends_with("looks healthy"),
+            "{body}"
+        );
+    }
+
+    #[test]
     fn all_96_wells_fit_across_the_smallest_window() {
         let h = open_plates("plate-small", vec2(MIN_WIDTH, MIN_HEIGHT));
         let first = h.get_by_label("Well A1, empty").rect();

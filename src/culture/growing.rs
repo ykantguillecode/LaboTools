@@ -356,5 +356,7 @@ pub(super) fn passage_modal(
         *dirty = true;
     } else if cancelled {
         st.culture.dialog = None;
+    } else {
+        st.culture.dialog = Some(Dialog::Passage(draft));
     }
 }
