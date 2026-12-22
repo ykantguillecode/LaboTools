@@ -10,7 +10,11 @@ use crate::model::{Lab, NoteStatus, StockKind, ThemeChoice, format_time};
 use crate::storage;
 use crate::theme::{self, Tone};
 use crate::views::{self, calculators::CalcState, calculators::CalcTab};
-use crate::{actions, views::culture::PassageDraft, views::plates::PlateUi};
+use crate::{
+    actions,
+    views::culture::{PassageDraft, ThawDraft},
+    views::plates::PlateUi,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
@@ -85,6 +89,13 @@ pub enum InventoryFilter {
     Expiring,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CultureTab {
+    #[default]
+    Growing,
+    Frozen,
+}
+
 pub struct UiState {
     pub view: View,
     pub search: String,
@@ -92,6 +103,12 @@ pub struct UiState {
     pub selected_note: Option<u64>,
     pub selected_protocol: Option<u64>,
     pub selected_culture: Option<u64>,
+    pub culture_tab: CultureTab,
+    pub selected_freeze: Option<u64>,
+    pub confirm_freeze: Option<u64>,
+    pub thaw: Option<ThawDraft>,
+    /// The protocol whose steps are shown as inputs rather than as text.
+    pub editing_steps: Option<u64>,
     pub selected_reagent: Option<u64>,
     pub selected_stock: Option<u64>,
     pub selected_plate: Option<u64>,
@@ -134,6 +151,11 @@ impl Default for UiState {
             selected_note: None,
             selected_protocol: None,
             selected_culture: None,
+            culture_tab: CultureTab::default(),
+            selected_freeze: None,
+            confirm_freeze: None,
+            thaw: None,
+            editing_steps: None,
             selected_reagent: None,
             selected_stock: None,
             selected_plate: None,
@@ -187,6 +209,8 @@ impl UiState {
             || self.confirm_plate.is_some()
             || self.plate.confirm_clear
             || self.passage.is_some()
+            || self.thaw.is_some()
+            || self.confirm_freeze.is_some()
             || self.show_shortcuts
             || self.show_about
             || self.reset_confirm
@@ -198,6 +222,8 @@ impl UiState {
         self.selected_note = None;
         self.selected_protocol = None;
         self.selected_culture = None;
+        self.selected_freeze = None;
+        self.editing_steps = None;
         self.selected_reagent = None;
         self.selected_stock = None;
         self.selected_plate = None;
@@ -1008,7 +1034,7 @@ impl LabTools {
             .iter()
             .filter(|t| t.done && !t.acknowledged)
             .count();
-        let width = if ui.ctx().content_rect().width() < 1000.0 {
+        let width = if ui.ctx().content_rect().width() < theme::COMPACT_BELOW {
             168.0
         } else {
             200.0
@@ -1920,7 +1946,7 @@ mod session {
             row.click_secondary();
         }
         h.run_steps(4);
-        click(&mut h, "Delete entry", 1);
+        click(&mut h, "Delete entry", 0);
         h.run_steps(2);
         assert!(
             exists(&h, "Delete this entry?"),
@@ -2066,8 +2092,13 @@ mod session {
     }
 
     #[test]
-    fn calculator_nucleic_acid() {
-        calculator_tab("Nucleic acid");
+    fn calculator_quantification() {
+        calculator_tab("Quantification");
+    }
+
+    #[test]
+    fn calculator_ligation() {
+        calculator_tab("Ligation");
     }
 
     #[test]
@@ -2205,6 +2236,27 @@ mod session {
         h.drop_at(to);
         h.run_steps(2);
         assert_eq!(selected_wells(&h), 9);
+    }
+
+    #[test]
+    fn vials_are_frozen_from_a_culture_and_then_thawed() {
+        let mut h = open(scratch("freeze"));
+        keys(&mut h, Key::Num5);
+        click(&mut h, "Add a cell line", 0);
+        type_into(&mut h, 1, "HeLa");
+        click(&mut h, "Freeze vials", 0);
+        let batch = &h.state().lab.freezes[0];
+        assert_eq!((batch.line.as_str(), batch.remaining()), ("HeLa", 1));
+        assert_eq!(batch.culture_id, Some(h.state().lab.cultures[0].id));
+
+        click(&mut h, "Thaw", 0);
+        click(&mut h, "Record thaw", 0);
+        assert_eq!(h.state().lab.freezes[0].remaining(), 0);
+        click(&mut h, "Thaw", 0);
+        assert!(
+            !exists(&h, "Record thaw"),
+            "an empty batch cannot be thawed"
+        );
     }
 
     #[test]

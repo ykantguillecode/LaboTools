@@ -138,6 +138,7 @@ impl Lab {
         self.reagents.iter().filter(|r| r.is_low()).count()
     }
 
+    #[cfg(test)]
     pub fn expiring_soon(&self) -> usize {
         self.reagents
             .iter()
@@ -145,19 +146,9 @@ impl Lab {
             .count()
     }
 
+    #[cfg(test)]
     pub fn expired(&self) -> usize {
         self.reagents.iter().filter(|r| r.is_expired()).count()
-    }
-
-    pub fn running_protocols(&self) -> usize {
-        self.protocols.iter().filter(|p| p.run.is_some()).count()
-    }
-
-    pub fn protocol_name(&self, id: Id) -> Option<&str> {
-        self.protocols
-            .iter()
-            .find(|p| p.id == id)
-            .map(|p| p.name.as_str())
     }
 }
 
@@ -1127,8 +1118,6 @@ impl FreezeBatch {
     }
 
     /// The total cannot drop below what has already been thawed.
-    // The freezer log screen (not built yet) is its caller.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn set_vials(&mut self, vials: u32) {
         self.vials = vials.max(self.thawed());
     }

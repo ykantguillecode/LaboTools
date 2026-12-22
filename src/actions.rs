@@ -2,9 +2,10 @@
 
 use chrono::Local;
 
-use crate::app::{UiState, View};
+use crate::app::{CultureTab, UiState, View};
 use crate::model::{
-    Culture, CultureStatus, Lab, Note, NoteStatus, Plate, Protocol, Reagent, Stock, today,
+    Culture, CultureStatus, FreezeBatch, Lab, Note, NoteStatus, Plate, Protocol, Reagent, Stock,
+    today,
 };
 
 pub fn new_note(lab: &mut Lab, st: &mut UiState) {
@@ -40,6 +41,8 @@ pub fn new_protocol(lab: &mut Lab, st: &mut UiState) {
     st.selected_protocol = Some(id);
     st.search.clear();
     st.focus_title = Some(id);
+    // A new procedure has nothing to read yet.
+    st.editing_steps = Some(id);
 }
 
 pub fn new_plate(lab: &mut Lab, st: &mut UiState) {
@@ -65,7 +68,28 @@ pub fn new_culture(lab: &mut Lab, st: &mut UiState) {
         ..Culture::default()
     });
     st.view = View::Culture;
+    st.culture_tab = CultureTab::Growing;
     st.selected_culture = Some(id);
+    st.search.clear();
+    st.focus_title = Some(id);
+}
+
+/// A frozen batch, prefilled from `culture` when vials of it are being frozen.
+pub fn new_freeze(lab: &mut Lab, st: &mut UiState, culture: Option<u64>) {
+    let id = lab.new_id();
+    let source = lab.cultures.iter().find(|c| Some(c.id) == culture);
+    let batch = FreezeBatch {
+        id,
+        line: source.map(|c| c.line.clone()).unwrap_or_default(),
+        culture_id: source.map(|c| c.id),
+        passage: source.map_or(0, |c| c.passage),
+        vials: 1,
+        ..FreezeBatch::default()
+    };
+    lab.freezes.push(batch);
+    st.view = View::Culture;
+    st.culture_tab = CultureTab::Frozen;
+    st.selected_freeze = Some(id);
     st.search.clear();
     st.focus_title = Some(id);
 }

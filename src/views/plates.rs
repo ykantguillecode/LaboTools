@@ -194,26 +194,9 @@ pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
 
 fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     let mut new_clicked = false;
-    let panel = egui::Panel::left("plate-list")
-        .resizable(true)
-        .default_size(240.0)
-        .size_range(200.0..=340.0)
-        .frame(theme::list_frame(ui));
-    panel.show(ui, |ui| {
+    theme::list_panel(ui, "plate-list").show(ui, |ui| {
         let p = theme::palette(ui);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("Plates")
-                    .font(theme::display(T_TITLE))
-                    .color(p.text),
-            );
-            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("New").clicked() {
-                    new_clicked = true;
-                }
-            });
-        });
-        ui.add_space(SP_SM);
+        new_clicked = theme::list_header(ui, "Plates", false);
         theme::search(ui, &mut st.search, "Search plates, samples");
         ui.add_space(SP_SM);
 

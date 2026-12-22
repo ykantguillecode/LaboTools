@@ -1,12 +1,12 @@
 //! Procedure library with timed, checkable runs.
 
 use chrono::Local;
-use egui::{RichText, vec2};
+use egui::{RichText, Ui, vec2};
 
 use crate::actions;
 use crate::app::UiState;
 use crate::model::{Lab, Protocol, ProtocolStep, format_duration};
-use crate::theme::{self, Tone};
+use crate::theme::{self, SP_SM, SP_XS, T_LABEL, T_READOUT, T_SECTION, Tone};
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     if st
@@ -24,23 +24,10 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     let mut new_clicked = false;
     let mut row_delete = None;
 
-    egui::Panel::left("protocol-list")
-        .resizable(true)
-        .default_size(306.0)
-        .size_range(250.0..=420.0)
-        .frame(theme::list_frame(ui))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Protocols").size(19.0).color(theme::palette(ui).text));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::primary_button(ui, "New").clicked() {
-                        new_clicked = true;
-                    }
-                });
-            });
-            ui.add_space(6.0);
+    theme::list_panel(ui, "protocol-list").show(ui, |ui| {
+            new_clicked = theme::list_header(ui, "Protocols", false);
             theme::search(ui, &mut search, "Search procedures");
-            ui.add_space(6.0);
+            ui.add_space(SP_SM);
 
             let needle = search.trim().to_lowercase();
             let mut protocols: Vec<&Protocol> = lab
@@ -55,17 +42,10 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                 .collect();
             protocols.sort_by_key(|p| p.name.to_lowercase());
 
-            theme::caption(
-                ui,
-                &format!("{} procedures", protocols.len()),
-            );
-            ui.add_space(4.0);
-
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if protocols.is_empty() {
-                        ui.add_space(10.0);
                         if lab.protocols.is_empty() {
                             if theme::empty_state(
                                 ui,
@@ -76,11 +56,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                                 new_clicked = true;
                             }
                         } else {
-                            ui.label(
-                                RichText::new("No protocol matches this search.")
-                                    .size(12.0)
-                                    .color(theme::palette(ui).muted),
-                            );
+                            theme::caption(ui, "No protocol matches this search.");
                         }
                         return;
                     }
@@ -145,19 +121,17 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     }
 
     let Some(id) = st.selected_protocol else {
-        egui::Frame::NONE
-            .inner_margin(egui::Margin::symmetric(28, 24))
-            .show(ui, |ui| {
-                if theme::empty_state(
-                    ui,
-                    "No protocol selected",
-                    "Pick a procedure from the list, or write a new one.",
-                    "New protocol",
-                ) {
-                    actions::new_protocol(lab, st);
-                    *dirty = true;
-                }
-            });
+        theme::detail(ui, |ui| {
+            if theme::empty_state(
+                ui,
+                "No protocol selected",
+                "Pick a procedure from the list, or write a new one.",
+                "New protocol",
+            ) {
+                actions::new_protocol(lab, st);
+                *dirty = true;
+            }
+        });
         return;
     };
 
@@ -165,230 +139,148 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     let mut remove_step = None;
     let mut delete_requested = false;
     let mut timer_request = None;
-    let mut request_focus = st.focus_title == Some(id);
+    let focus = st.focus_title == Some(id);
+    let editing = st.editing_steps == Some(id);
+    let mut toggle_editing = false;
 
-    egui::Frame::NONE
-        .fill(theme::palette(ui).bg)
-        .inner_margin(egui::Margin::symmetric(28, 20))
-        .show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    theme::cap_content(ui, 820.0);
-                    let p = theme::palette(ui);
-                    let Some(index) = lab.protocols.iter().position(|p| p.id == id) else {
-                        return;
-                    };
-                    let protocol = &mut lab.protocols[index];
-                    let running = protocol.run.is_some();
+    theme::detail(ui, |ui| {
+        let Some(protocol) = lab.protocols.iter_mut().find(|p| p.id == id) else {
+            return;
+        };
+        let now = Local::now();
+        let running = protocol.run.is_some();
+        let mut changed = false;
+        let mut start = false;
 
-                    let title_response = ui.add(
-                        egui::TextEdit::singleline(&mut protocol.name)
-                            .font(theme::display(22.0))
-                            .frame(egui::Frame::NONE)
-                            .desired_width(f32::INFINITY)
-                            .hint_text("Protocol name"),
-                    );
-                    if title_response.changed() {
-                        protocol.updated = Local::now();
-                        *dirty = true;
-                    }
-                    if request_focus {
-                        title_response.request_focus();
-                        request_focus = false;
-                    }
+        let has_steps = !protocol.steps.is_empty();
+        changed |= theme::record_header(ui, &mut protocol.name, "Protocol name", focus, |ui| {
+            delete_requested = theme::more_menu(ui, "Delete protocol");
+            if !running {
+                let button = theme::primary(ui, "Start protocol");
+                start = ui
+                    .add_enabled(has_steps, button)
+                    .on_disabled_hover_text("Add at least one step first")
+                    .clicked();
+            }
+        });
+        if start {
+            protocol.start_run(now);
+            changed = true;
+        }
 
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if !protocol.category.trim().is_empty() {
-                            theme::badge(ui, &protocol.category, Tone::Neutral);
-                        }
-                        if !protocol.steps.is_empty() {
-                            theme::badge(
-                                ui,
-                                &format!("{} min total", protocol.total_minutes()),
-                                Tone::Neutral,
-                            );
-                        }
-                        if running {
-                            theme::badge(ui, "Running", Tone::Accent);
-                        }
-                    });
-                    ui.add_space(8.0);
-                    ui.separator();
-                    ui.add_space(8.0);
+        let mut facts = vec![(
+            format!("Updated {}", protocol.updated.format("%d %b %Y")),
+            Tone::Neutral,
+        )];
+        if has_steps {
+            facts.push((
+                format!("{} min total", protocol.total_minutes()),
+                Tone::Neutral,
+            ));
+        }
+        theme::meta(ui, &facts);
+        ui.add_space(SP_SM);
 
-                    theme::field_row(ui, &[240.0, 320.0], 10.0, |ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(240.0);
-                            if theme::text(ui, "Category", &mut protocol.category) {
-                                protocol.updated = Local::now();
-                                *dirty = true;
-                            }
-                        });
-                        ui.add_space(10.0);
-                        ui.vertical(|ui| {
-                            ui.set_width(320.0);
-                            theme::caption(
-                                ui,
-                                &format!("Updated {}", protocol.updated.format("%d %b %Y")),
-                            );
-                        });
-                    });
+        theme::pair(ui, |cols| {
+            changed |= theme::text(&mut cols[0], "Category", &mut protocol.category);
+        });
+        changed |= theme::multiline(ui, "Description", &mut protocol.description, 3);
 
-                    if theme::multiline(ui, "Description", &mut protocol.description, 3) {
-                        protocol.updated = Local::now();
-                        *dirty = true;
-                    }
+        if protocol.run.is_some() {
+            run_panel(ui, protocol, &mut timer_request, dirty);
+        }
 
-                    ui.add_space(4.0);
-                    run_panel(ui, protocol, &mut timer_request, dirty);
-                    ui.add_space(16.0);
+        theme::section(ui, "Steps");
+        ui.horizontal(|ui| {
+            let label = if editing {
+                "Done editing"
+            } else {
+                "Edit steps"
+            };
+            toggle_editing = ui.button(label).clicked();
+            if editing {
+                add_step = ui.button("Add step").clicked();
+            }
+        });
+        ui.add_space(SP_XS);
+        if protocol.steps.is_empty() {
+            theme::caption(
+                ui,
+                "No steps yet. Add the first step so this protocol can be run.",
+            );
+        }
 
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Steps").size(14.0).color(p.text));
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                if ui.button("Add step").clicked() {
-                                    add_step = true;
+        let run = protocol.run.as_ref().map(|r| (r.step, r.done.clone()));
+        for (index, step) in protocol.steps.iter_mut().enumerate() {
+            let current = run.as_ref().is_some_and(|(active, _)| *active == index);
+            let completed = run
+                .as_ref()
+                .and_then(|(_, done)| done.get(index).copied())
+                .unwrap_or(false);
+            ui.push_id(("step", step.id), |ui| {
+                ui.horizontal_top(|ui| {
+                    marker(ui, index, completed, current);
+                    ui.vertical(|ui| {
+                        if editing {
+                            changed |= ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut step.title)
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text("Step title"),
+                                )
+                                .changed();
+                            changed |= ui
+                                .add(
+                                    egui::TextEdit::multiline(&mut step.detail)
+                                        .desired_width(f32::INFINITY)
+                                        .desired_rows(2)
+                                        .hint_text("What to do, volumes, temperatures, cautions"),
+                                )
+                                .changed();
+                            ui.horizontal(|ui| {
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut step.minutes)
+                                            .range(0..=600)
+                                            .speed(0.5)
+                                            .suffix(" min"),
+                                    )
+                                    .changed();
+                                if ui.button("Remove").clicked() {
+                                    remove_step = Some(index);
                                 }
-                            },
-                        );
-                    });
-                    ui.add_space(6.0);
-
-                    if protocol.steps.is_empty() {
-                        theme::soft_panel(ui, |ui| {
-                            ui.label(
-                                RichText::new("No steps yet. Add the first step so this protocol can be run.")
-                                    .size(12.0)
-                                    .color(p.muted),
-                            );
-                        });
-                    }
-
-                    let run_snapshot = protocol
-                        .run
-                        .as_ref()
-                        .map(|run| (run.step, run.done.clone()));
-                    for (step_index, step) in protocol.steps.iter_mut().enumerate() {
-                        let current = run_snapshot
-                            .as_ref()
-                            .is_some_and(|(active, _)| *active == step_index);
-                        let completed = run_snapshot
-                            .as_ref()
-                            .and_then(|(_, done)| done.get(step_index).copied())
-                            .unwrap_or(false);
-                        let step_frame = egui::Frame::NONE
-                            .fill(if current { p.accent_soft } else { egui::Color32::TRANSPARENT })
-                            .corner_radius(egui::CornerRadius::same(6))
-                            .inner_margin(egui::Margin::symmetric(8, 8));
-
-                        ui.push_id(("step", step.id), |ui| {
-                            step_frame.show(ui, |ui| {
-                                ui.horizontal_top(|ui| {
-                                    ui.vertical(|ui| {
-                                        let (marker, _) = ui.allocate_exact_size(
-                                            vec2(14.0, 16.0),
-                                            egui::Sense::hover(),
-                                        );
-                                        if completed {
-                                            let c = marker.center() + vec2(-0.5, 0.5);
-                                            ui.painter().add(egui::Shape::line(
-                                                vec![
-                                                    c + vec2(-4.5, -0.5),
-                                                    c + vec2(-1.2, 3.8),
-                                                    c + vec2(5.0, -4.5),
-                                                ],
-                                                egui::Stroke::new(1.7, p.ok),
-                                            ));
-                                        } else {
-                                            ui.painter().text(
-                                                marker.center(),
-                                                egui::Align2::CENTER_CENTER,
-                                                format!("{:02}", step_index + 1),
-                                                egui::FontId::monospace(11.0),
-                                                p.muted,
-                                            );
-                                        }
-                                        ui.add_space(8.0);
-                                    });
-                                    ui.vertical(|ui| {
-                                        ui.set_width((ui.available_width() - 150.0).max(200.0));
-                                        if ui
-                                            .add(
-                                                egui::TextEdit::singleline(&mut step.title)
-                                                    .desired_width(f32::INFINITY)
-                                                    .hint_text("Step title"),
-                                            )
-                                            .changed()
-                                        {
-                                            protocol.updated = Local::now();
-                                            *dirty = true;
-                                        }
-                                        if ui
-                                            .add(
-                                                egui::TextEdit::multiline(&mut step.detail)
-                                                    .desired_width(f32::INFINITY)
-                                                    .desired_rows(2)
-                                                    .hint_text("What to do, volumes, temperatures, cautions"),
-                                            )
-                                            .changed()
-                                        {
-                                            protocol.updated = Local::now();
-                                            *dirty = true;
-                                        }
-                                    });
-                                    ui.add_space(6.0);
-                                    ui.vertical(|ui| {
-                                        ui.set_width(130.0);
-                                        if ui
-                                            .add(
-                                                egui::DragValue::new(&mut step.minutes)
-                                                    .range(0..=600)
-                                                    .speed(0.5)
-                                                    .suffix(" min"),
-                                            )
-                                            .changed()
-                                        {
-                                            protocol.updated = Local::now();
-                                            *dirty = true;
-                                        }
-                                        ui.add_space(2.0);
-                                        if ui
-                                            .add(egui::Button::new(
-                                                RichText::new("Remove").size(10.5),
-                                            ))
-                                            .clicked()
-                                        {
-                                            remove_step = Some(step_index);
-                                        }
-                                    });
-                                });
                             });
-                        });
-                        ui.add_space(6.0);
-                    }
-
-                    ui.add_space(14.0);
-                    ui.horizontal(|ui| {
-                        theme::caption(
-                            ui,
-                            "Step durations feed the run timer. Changes save automatically.",
-                        );
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                if theme::danger_button(ui, "Delete protocol").clicked() {
-                                    delete_requested = true;
+                        } else {
+                            let title = if step.title.trim().is_empty() {
+                                "Untitled step"
+                            } else {
+                                &step.title
+                            };
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new(title).font(theme::display(T_SECTION)));
+                                if step.minutes > 0 {
+                                    theme::caption(ui, &format!("{} min", step.minutes));
                                 }
-                            },
-                        );
+                            });
+                            if !step.detail.trim().is_empty() {
+                                ui.label(&step.detail);
+                            }
+                        }
                     });
                 });
-        });
+            });
+            ui.add_space(SP_SM);
+        }
 
+        if changed {
+            protocol.updated = now;
+            *dirty = true;
+        }
+    });
+
+    if toggle_editing {
+        st.editing_steps = (!editing).then_some(id);
+    }
     if st.focus_title == Some(id) {
         st.focus_title = None;
     }
@@ -444,50 +336,42 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     }
 }
 
+/// Step number, or a tick once done; the running step is in the accent colour.
+fn marker(ui: &mut Ui, index: usize, completed: bool, current: bool) {
+    let p = theme::palette(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(24.0, 20.0), egui::Sense::hover());
+    if current {
+        ui.painter().rect_filled(rect, theme::RADIUS, p.accent_soft);
+    }
+    if completed {
+        let c = rect.center() + vec2(-0.5, 0.5);
+        ui.painter().add(egui::Shape::line(
+            vec![
+                c + vec2(-4.5, -0.5),
+                c + vec2(-1.2, 3.8),
+                c + vec2(5.0, -4.5),
+            ],
+            egui::Stroke::new(1.7, p.ok),
+        ));
+    } else {
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            format!("{:02}", index + 1),
+            egui::FontId::monospace(T_LABEL),
+            if current { p.accent } else { p.muted },
+        );
+    }
+}
+
 fn run_panel(
-    ui: &mut egui::Ui,
+    ui: &mut Ui,
     protocol: &mut Protocol,
     timer_request: &mut Option<(String, u32)>,
     dirty: &mut bool,
 ) {
     let p = theme::palette(ui);
     let now = Local::now();
-
-    if protocol.run.is_none() {
-        theme::soft_panel(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Ready to run").size(12.5).color(p.text));
-                    ui.label(
-                        RichText::new("One step at a time, with the elapsed time kept for you.")
-                            .size(11.0)
-                            .color(p.muted),
-                    );
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let enabled = !protocol.steps.is_empty();
-                    let button = egui::Button::new(
-                        RichText::new("Start protocol")
-                            .size(12.5)
-                            .color(p.on_accent),
-                    )
-                    .fill(p.accent)
-                    .min_size(vec2(0.0, 28.0));
-                    if ui
-                        .add_enabled(enabled, button)
-                        .on_disabled_hover_text("Add at least one step first")
-                        .clicked()
-                    {
-                        protocol.start_run(now);
-                        protocol.updated = now;
-                        *dirty = true;
-                    }
-                });
-            });
-        });
-        return;
-    }
-
     let elapsed_total = protocol.elapsed_secs(now);
     let step_elapsed = protocol.step_elapsed_secs(now);
     let step_index = protocol.run.as_ref().map(|r| r.step).unwrap_or(0);
@@ -498,77 +382,63 @@ fn run_panel(
         .unwrap_or_else(|| ("Protocol complete".to_owned(), 0, String::new()));
     let over = step_minutes > 0 && step_elapsed > (step_minutes as i64 * 60);
 
-    theme::card(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    theme::badge(
-                        ui,
-                        &format!("Step {} of {}", step_index + 1, step_count.max(1)),
-                        Tone::Accent,
-                    );
-                    theme::badge(
-                        ui,
-                        &format!("{} total", format_duration(elapsed_total)),
-                        Tone::Neutral,
-                    );
-                });
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(if step_title.trim().is_empty() {
-                        "Untitled step"
-                    } else {
-                        &step_title
-                    })
-                    .size(14.0)
-                    .color(p.text),
-                );
-                if !step_detail.trim().is_empty() {
-                    ui.label(RichText::new(step_detail).size(11.5).color(p.muted));
-                }
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new(format_duration(step_elapsed))
-                            .size(24.0)
-                            .monospace()
-                            .color(if over { p.warn } else { p.text }),
-                    );
-                    ui.label(
-                        RichText::new(if step_minutes == 0 {
-                            "no target".to_owned()
-                        } else if over {
-                            format!("over {} min", step_minutes)
-                        } else {
-                            format!("target {} min", step_minutes)
-                        })
-                        .size(10.5)
-                        .color(if over { p.warn } else { p.muted }),
-                    );
-                });
-            });
-        });
+    theme::section(ui, "Running");
+    theme::caption(
+        ui,
+        &format!(
+            "Step {} of {}, {} total",
+            step_index + 1,
+            step_count.max(1),
+            format_duration(elapsed_total)
+        ),
+    );
+    ui.label(
+        RichText::new(if step_title.trim().is_empty() {
+            "Untitled step"
+        } else {
+            &step_title
+        })
+        .font(theme::display(T_SECTION)),
+    );
+    if !step_detail.trim().is_empty() {
+        ui.label(step_detail);
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new(format_duration(step_elapsed))
+                .size(T_READOUT)
+                .monospace()
+                .color(if over { p.warn } else { p.text }),
+        );
+        let target = if step_minutes == 0 {
+            "no target".to_owned()
+        } else if over {
+            format!("over the {step_minutes} min target")
+        } else {
+            format!("target {step_minutes} min")
+        };
+        ui.label(
+            RichText::new(target)
+                .size(T_LABEL)
+                .color(if over { p.warn } else { p.muted }),
+        );
+    });
 
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let last = step_index + 1 >= step_count;
-            if theme::primary_button(ui, if last { "Finish protocol" } else { "Next step" })
-                .clicked()
-            {
-                protocol.advance_run(now);
-                protocol.updated = now;
-                *dirty = true;
-            }
-            if ui.button("Start step timer").clicked() && step_minutes > 0 {
-                *timer_request = Some((step_title.clone(), step_minutes.saturating_mul(60)));
-            }
-            if ui.button("Stop run").clicked() {
-                protocol.run = None;
-                protocol.updated = now;
-                *dirty = true;
-            }
-        });
+    ui.horizontal_wrapped(|ui| {
+        let last = step_index + 1 >= step_count;
+        if theme::primary_button(ui, if last { "Finish protocol" } else { "Next step" }).clicked() {
+            protocol.advance_run(now);
+            protocol.updated = now;
+            *dirty = true;
+        }
+        if ui.button("Start step timer").clicked() && step_minutes > 0 {
+            *timer_request = Some((step_title.clone(), step_minutes.saturating_mul(60)));
+        }
+        if ui.button("Stop run").clicked() {
+            protocol.run = None;
+            protocol.updated = now;
+            *dirty = true;
+        }
     });
 
     ui.ctx()

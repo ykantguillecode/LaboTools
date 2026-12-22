@@ -33,9 +33,7 @@ pub struct Palette {
     pub accent_soft: Color32,
     pub on_accent: Color32,
     pub ok: Color32,
-    pub ok_soft: Color32,
     pub warn: Color32,
-    pub warn_soft: Color32,
     pub bad: Color32,
     pub bad_soft: Color32,
     pub on_bad: Color32,
@@ -57,9 +55,7 @@ pub fn palette_for(dark: bool) -> Palette {
             accent_soft: Color32::from_rgb(0x1c, 0x2f, 0x2b),
             on_accent: Color32::from_rgb(0x08, 0x14, 0x12),
             ok: Color32::from_rgb(0x7d, 0xcf, 0x9a),
-            ok_soft: Color32::from_rgb(0x1b, 0x2c, 0x22),
             warn: Color32::from_rgb(0xe3, 0xb4, 0x5c),
-            warn_soft: Color32::from_rgb(0x2f, 0x27, 0x18),
             bad: Color32::from_rgb(0xef, 0x8b, 0x8b),
             bad_soft: Color32::from_rgb(0x32, 0x1d, 0x1d),
             on_bad: Color32::from_rgb(0x1a, 0x0d, 0x0d),
@@ -79,9 +75,7 @@ pub fn palette_for(dark: bool) -> Palette {
             accent_soft: Color32::from_rgb(0xe3, 0xf1, 0xee),
             on_accent: Color32::from_rgb(0xff, 0xff, 0xff),
             ok: Color32::from_rgb(0x2c, 0x73, 0x4b),
-            ok_soft: Color32::from_rgb(0xe6, 0xf1, 0xe9),
             warn: Color32::from_rgb(0x8a, 0x5c, 0x00),
-            warn_soft: Color32::from_rgb(0xfa, 0xf1, 0xdc),
             bad: Color32::from_rgb(0xa3, 0x32, 0x32),
             bad_soft: Color32::from_rgb(0xf8, 0xe7, 0xe5),
             on_bad: Color32::from_rgb(0xff, 0xff, 0xff),
@@ -104,16 +98,6 @@ pub fn tone_fg(p: &Palette, tone: Tone) -> Color32 {
     }
 }
 
-fn tone_bg(p: &Palette, tone: Tone) -> Color32 {
-    match tone {
-        Tone::Neutral => p.faint,
-        Tone::Accent => p.accent_soft,
-        Tone::Ok => p.ok_soft,
-        Tone::Warn => p.warn_soft,
-        Tone::Bad => p.bad_soft,
-    }
-}
-
 pub const SP_XS: f32 = 4.0;
 pub const SP_SM: f32 = 8.0;
 pub const SP_MD: f32 = 12.0;
@@ -127,6 +111,15 @@ pub const T_SECTION: f32 = 14.0;
 pub const T_BODY: f32 = 14.0;
 /// Labels, metadata, badges.
 pub const T_LABEL: f32 = 12.0;
+/// Timer and calculator readouts, monospace.
+pub const T_READOUT: f32 = 26.0;
+
+/// Widest a form gets.
+pub const FORM_WIDTH: f32 = 720.0;
+/// Width of a short numeric field.
+pub const NUMBER_WIDTH: f32 = 140.0;
+/// Below this window width the sidebar and lists take their compact widths.
+pub const COMPACT_BELOW: f32 = 1000.0;
 
 pub const RADIUS: CornerRadius = CornerRadius::same(4);
 
@@ -279,6 +272,7 @@ fn dark_theme(style: &mut Style, dark: bool) {
     style.spacing.button_padding = vec2(10.0, 5.0);
     style.spacing.interact_size = vec2(40.0, 26.0);
     style.spacing.indent = 16.0;
+    style.spacing.window_margin = Margin::same(SP_LG as i8);
     style.spacing.combo_width = 160.0;
     style.animation_time = 0.12;
 
@@ -319,20 +313,109 @@ pub fn cap_content(ui: &mut Ui, narrow: f32) {
     ui.set_max_width(available.min(cap));
 }
 
-/// Place field groups in a row while they fit, and stack them when the pane is
-/// narrow, so a small window reflows instead of pushing fields past its edge.
-///
-/// `widths` are the field widths the groups ask for; egui cannot wrap a row of
-/// `Ui` children on its own, because it picks the row before it knows how wide
-/// the group is.
-pub fn field_row(ui: &mut Ui, widths: &[f32], gap: f32, add: impl FnOnce(&mut Ui)) {
-    let count = widths.len() as f32;
-    let needed = widths.iter().sum::<f32>() + (gap + ui.spacing().item_spacing.x) * count;
-    if ui.available_width() >= needed {
-        ui.horizontal_top(add);
+/// One row of a form: two equal columns, or one when the pane is narrow.
+/// The left field goes to `cols[0]`, the right one to `cols[cols.len() - 1]`.
+pub fn pair(ui: &mut Ui, add: impl FnOnce(&mut [Ui])) {
+    let columns = if ui.available_width() < 520.0 { 1 } else { 2 };
+    ui.columns(columns, add);
+}
+
+/// A full-width screen: scrolls vertically and never stretches past `width`.
+pub fn page(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            egui::Frame::NONE
+                .inner_margin(Margin::symmetric(SP_XL as i8, SP_LG as i8))
+                .show(ui, |ui| {
+                    cap_content(ui, width);
+                    add(ui);
+                });
+        });
+}
+
+/// The pane beside a list: background, scrolling and the form measure.
+pub fn detail(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    egui::Frame::NONE
+        .fill(palette(ui).bg)
+        .inner_margin(Margin::symmetric(SP_LG as i8, SP_MD as i8))
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_max_width(ui.available_width().min(FORM_WIDTH));
+                    add(ui);
+                });
+        });
+}
+
+/// A record's editable title with its actions. The title wraps instead of being
+/// cut off, and in a narrow pane the actions move under it. `actions` is laid
+/// out right to left. Returns whether the title changed.
+pub fn record_header(
+    ui: &mut Ui,
+    title: &mut String,
+    hint: &str,
+    focus: bool,
+    actions: impl FnOnce(&mut Ui),
+) -> bool {
+    let field = |ui: &mut Ui, title: &mut String| {
+        let response = ui.add(
+            egui::TextEdit::multiline(title)
+                .font(display(T_TITLE))
+                .frame(egui::Frame::NONE)
+                .desired_rows(1)
+                .desired_width(f32::INFINITY)
+                .return_key(None)
+                .hint_text(hint),
+        );
+        if focus {
+            response.request_focus();
+        }
+        if response.changed() {
+            // A pasted line break would otherwise end up in the name.
+            *title = title.replace(['\r', '\n'], " ");
+        }
+        response.changed()
+    };
+    let right = egui::Layout::right_to_left(egui::Align::Min);
+    if ui.available_width() < 520.0 {
+        let changed = field(ui, title);
+        ui.horizontal(|ui| ui.with_layout(right, actions));
+        changed
     } else {
-        ui.vertical(add);
+        ui.horizontal(|ui| {
+            ui.with_layout(right, |ui| {
+                actions(ui);
+                ui.vertical(|ui| field(ui, title)).inner
+            })
+            .inner
+        })
+        .inner
     }
+}
+
+/// The quiet "More" menu of a record header; true when delete is chosen.
+pub fn more_menu(ui: &mut Ui, delete: &str) -> bool {
+    let mut chosen = false;
+    ui.menu_button("More", |ui| {
+        if ui.button(delete).clicked() {
+            chosen = true;
+            ui.close();
+        }
+    });
+    chosen
+}
+
+/// Facts about a record on one line, coloured only when they mean something.
+pub fn meta(ui: &mut Ui, items: &[(String, Tone)]) {
+    let p = palette(ui);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = SP_MD;
+        for (text, tone) in items {
+            ui.label(RichText::new(text).size(T_LABEL).color(tone_fg(&p, *tone)));
+        }
+    });
 }
 
 pub fn page_header(ui: &mut Ui, title: &str, subtitle: &str, right: impl FnOnce(&mut Ui)) {
@@ -373,17 +456,6 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .stroke(Stroke::new(1.0, p.line))
         .corner_radius(RADIUS)
         .inner_margin(Margin::same(14))
-        .show(ui, add)
-        .inner
-}
-
-pub fn soft_panel<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let p = palette(ui);
-    egui::Frame::NONE
-        .fill(p.panel)
-        .stroke(Stroke::new(1.0, p.line))
-        .corner_radius(RADIUS)
-        .inner_margin(Margin::same(12))
         .show(ui, add)
         .inner
 }
@@ -537,16 +609,62 @@ pub fn date_required(
     changed
 }
 
+/// An optional percentage: empty means not measured, which is not zero.
+pub fn percent_input(
+    ui: &mut Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    label: &str,
+    value: &mut Option<f32>,
+) -> bool {
+    let id = ui.make_persistent_id(("percent-input", salt));
+    let shown = value.map(|v| v.to_string()).unwrap_or_default();
+    let mut buf = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or(shown);
+    let mut changed = false;
+    let mut focused = false;
+    field(ui, label, |ui| {
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut buf)
+                .hint_text("Not measured")
+                .desired_width(NUMBER_WIDTH),
+        );
+        focused = response.has_focus();
+        let text = buf.trim();
+        let parsed = text
+            .parse::<f32>()
+            .ok()
+            .filter(|v| (0.0..=100.0).contains(v));
+        if response.changed() && (text.is_empty() || parsed.is_some()) {
+            *value = parsed;
+            changed = true;
+        }
+        if !text.is_empty() && parsed.is_none() {
+            ui.label(
+                RichText::new("Enter a number from 0 to 100.")
+                    .size(T_LABEL)
+                    .color(palette(ui).bad),
+            );
+        } else if !focused {
+            buf = value.map(|v| v.to_string()).unwrap_or_default();
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(id, buf));
+    changed
+}
+
 // ---------------------------------------------------------------------------
 // Actions and status
 
-pub fn primary_button(ui: &mut Ui, label: &str) -> egui::Response {
+/// The one filled button of a screen.
+pub fn primary(ui: &Ui, label: &str) -> egui::Button<'static> {
     let p = palette(ui);
-    ui.add(
-        egui::Button::new(RichText::new(label).color(p.on_accent))
-            .fill(p.accent)
-            .min_size(vec2(0.0, 28.0)),
-    )
+    egui::Button::new(RichText::new(label.to_owned()).color(p.on_accent))
+        .fill(p.accent)
+        .min_size(vec2(0.0, 28.0))
+}
+
+pub fn primary_button(ui: &mut Ui, label: &str) -> egui::Response {
+    let button = primary(ui, label);
+    ui.add(button)
 }
 
 pub fn danger_button(ui: &mut Ui, label: &str) -> egui::Response {
@@ -559,43 +677,6 @@ pub fn danger_button(ui: &mut Ui, label: &str) -> egui::Response {
     )
 }
 
-pub fn badge(ui: &mut Ui, text: &str, tone: Tone) {
-    let p = palette(ui);
-    egui::Frame::NONE
-        .fill(tone_bg(&p, tone))
-        .corner_radius(RADIUS)
-        .inner_margin(Margin::symmetric(6, 2))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).size(T_LABEL).color(tone_fg(&p, tone)));
-        });
-}
-
-pub fn dot(ui: &mut Ui, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(7.0, 7.0), Sense::hover());
-    ui.painter().circle_filled(rect.center(), 3.0, color);
-}
-
-pub fn stat(ui: &mut Ui, value: &str, label: &str, note: &str, note_tone: Tone) {
-    let p = palette(ui);
-    egui::Frame::NONE
-        .fill(p.surface)
-        .stroke(Stroke::new(1.0, p.line))
-        .corner_radius(RADIUS)
-        .inner_margin(Margin::same(12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(value).size(T_TITLE).monospace().color(p.text));
-            ui.label(RichText::new(label).size(T_LABEL).color(p.text));
-            if !note.is_empty() {
-                ui.label(
-                    RichText::new(note)
-                        .size(T_LABEL)
-                        .color(tone_fg(&p, note_tone)),
-                );
-            }
-        });
-}
-
 pub fn empty_state(ui: &mut Ui, title: &str, body: &str, action: &str) -> bool {
     let p = palette(ui);
     let mut clicked = false;
@@ -603,7 +684,7 @@ pub fn empty_state(ui: &mut Ui, title: &str, body: &str, action: &str) -> bool {
         ui.label(RichText::new(title).font(display(T_SECTION)).color(p.text));
         ui.label(RichText::new(body).size(T_LABEL).color(p.muted));
         ui.add_space(SP_SM);
-        clicked = primary_button(ui, action).clicked();
+        clicked = ui.button(action).clicked();
     });
     clicked
 }
@@ -656,6 +737,38 @@ pub fn list_frame(ui: &Ui) -> egui::Frame {
     egui::Frame::NONE
         .fill(p.panel)
         .inner_margin(Margin::symmetric(12, 12))
+}
+
+/// The list column of a list-detail screen.
+pub fn list_panel(ui: &Ui, id: &'static str) -> egui::Panel {
+    let panel = egui::Panel::left(id).frame(list_frame(ui));
+    if ui.ctx().content_rect().width() < COMPACT_BELOW {
+        panel.resizable(false).exact_size(240.0)
+    } else {
+        panel
+            .resizable(true)
+            .default_size(300.0)
+            .size_range(250.0..=400.0)
+    }
+}
+
+/// A list's title and its "New" button; `filled` when no detail action owns the
+/// primary. Returns whether "New" was clicked.
+pub fn list_header(ui: &mut Ui, title: &str, filled: bool) -> bool {
+    let p = palette(ui);
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).font(display(T_TITLE)).color(p.text));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            clicked = if filled {
+                primary_button(ui, "New").clicked()
+            } else {
+                ui.button("New").clicked()
+            };
+        });
+    });
+    ui.add_space(SP_SM);
+    clicked
 }
 
 pub fn list_item(
@@ -824,25 +937,25 @@ pub fn nav_item(ui: &mut Ui, label: &str, alerts: usize, selected: bool) -> egui
     response
 }
 
-/// A segmented control: the current choice is filled, the rest are quiet, so the
-/// selection reads without hunting for an underline. Wraps onto more rows.
+/// A segmented control: the current choice is tinted, the rest are bare text.
+/// Wraps onto more rows. Never filled: that is the primary action's look.
 pub fn tabs<T: Copy + PartialEq>(ui: &mut Ui, current: &mut T, items: &[(T, &str)]) -> bool {
     let p = palette(ui);
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        ui.spacing_mut().item_spacing = vec2(SP_XS, SP_XS);
         for (value, label) in items {
             let selected = *current == *value;
+            let color = if selected { p.text } else { p.muted };
             let response = ui.add(
-                egui::Button::new(RichText::new(*label).color(if selected {
-                    p.on_accent
-                } else {
-                    p.muted
-                }))
-                .fill(if selected { p.accent } else { p.faint })
-                .stroke(Stroke::NONE)
-                .selected(selected)
-                .min_size(vec2(0.0, 30.0)),
+                egui::Button::new(RichText::new(*label).color(color))
+                    .fill(if selected {
+                        p.accent_soft
+                    } else {
+                        Color32::TRANSPARENT
+                    })
+                    .stroke(Stroke::NONE)
+                    .selected(selected),
             );
             if response.clicked() && !selected {
                 *current = *value;

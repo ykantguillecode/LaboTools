@@ -1,15 +1,15 @@
 //! Overview: what the bench needs today.
 
 use chrono::Local;
-use egui::{Margin, RichText};
+use egui::{RichText, Ui};
 
 use crate::actions;
-use crate::app::{UiState, View};
+use crate::app::{CultureTab, UiState, View};
 use crate::model::{
     CultureStatus, Lab, NoteStatus, format_date, format_duration, format_quantity, relative_days,
     short_date, today, weekday_name,
 };
-use crate::theme::{self, Tone};
+use crate::theme::{self, SP_SM, SP_XL, T_LABEL, Tone};
 
 #[derive(Clone, Copy)]
 enum Target {
@@ -17,7 +17,6 @@ enum Target {
     Protocol(u64),
     Culture(u64),
     Reagent(u64),
-    Timers,
 }
 
 struct Alert {
@@ -95,33 +94,6 @@ fn collect_alerts(lab: &Lab) -> Vec<Alert> {
         }
     }
 
-    for protocol in &lab.protocols {
-        if let Some(run) = &protocol.run {
-            alerts.push(Alert {
-                tone: Tone::Accent,
-                title: format!("{} — running", protocol.display_name()),
-                detail: format!(
-                    "Step {} of {} · {} elapsed",
-                    run.step + 1,
-                    protocol.steps.len().max(1),
-                    format_duration(protocol.elapsed_secs(Local::now()))
-                ),
-                target: Target::Protocol(protocol.id),
-            });
-        }
-    }
-
-    for timer in &lab.timers {
-        if timer.done && !timer.acknowledged {
-            alerts.push(Alert {
-                tone: Tone::Accent,
-                title: format!("Timer finished — {}", timer.display_label()),
-                detail: "Reset it or start another.".to_owned(),
-                target: Target::Timers,
-            });
-        }
-    }
-
     for note in &lab.notebook {
         if note.status == NoteStatus::Planned && note.date <= today() {
             alerts.push(Alert {
@@ -137,514 +109,283 @@ fn collect_alerts(lab: &Lab) -> Vec<Alert> {
     alerts
 }
 
-pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            egui::Frame::NONE
-                .inner_margin(Margin::symmetric(26, 20))
-                .show(ui, |ui| {
-                    theme::cap_content(ui, 1120.0);
-
-                    let alerts = collect_alerts(lab);
-                    let subtitle = format!("{} · {}", weekday_name(today()), format_date(today()));
-                    theme::page_header(ui, "Overview", &subtitle, |ui| {
-                        if theme::primary_button(ui, "New entry").clicked() {
-                            actions::new_note(lab, st);
-                            *dirty = true;
-                        }
-                    });
-
-                    if lab.is_empty() {
-                        onboarding(ui, lab, st, dirty);
-                        return;
-                    }
-
-                    stats(ui, lab);
-
-                    let width = ui.available_width();
-                    if width < 820.0 {
-                        alerts_card(ui, &alerts, st);
-                        ui.add_space(14.0);
-                        bench_card(ui, lab, st);
-                        ui.add_space(14.0);
-                        recent_card(ui, lab, st);
-                    } else {
-                        let left = (width * 0.62).max(420.0);
-                        let right = (width - left - 16.0).max(260.0);
-                        ui.horizontal_top(|ui| {
-                            ui.vertical(|ui| {
-                                ui.set_width(left);
-                                alerts_card(ui, &alerts, st);
-                                ui.add_space(14.0);
-                                recent_card(ui, lab, st);
-                            });
-                            ui.add_space(16.0);
-                            ui.vertical(|ui| {
-                                ui.set_width(right);
-                                bench_card(ui, lab, st);
-                            });
-                        });
-                    }
-
-                    if lab.cultures.is_empty()
-                        || lab.protocols.is_empty()
-                        || lab.reagents.is_empty()
-                    {
-                        ui.add_space(16.0);
-                        gaps(ui, lab, st, dirty);
-                    }
-                });
-        });
+fn kind(target: Target) -> &'static str {
+    match target {
+        Target::Note(_) => "Entry",
+        Target::Protocol(_) => "Protocol",
+        Target::Culture(_) => "Culture",
+        Target::Reagent(_) => "Reagent",
+    }
 }
 
-fn stats(ui: &mut egui::Ui, lab: &Lab) {
-    let needs = lab.needs_passage();
-    let low = lab.low_stock();
-    let expiring = lab.expiring_soon();
-    let running = lab.running_protocols();
-    let expired = lab.expired();
-    let flagged = low + expiring + expired > 0;
-    let last = lab
-        .notebook
-        .iter()
-        .map(|n| n.created)
-        .max()
-        .map(ago)
-        .unwrap_or_else(|| "no entries".to_owned());
-
-    let culture_note = if needs > 0 {
-        format!("{needs} need passaging")
-    } else {
-        "all below split point".to_owned()
-    };
-    let reagent_note = if expired > 0 {
-        format!("{low} low · {expiring} expiring · {expired} expired")
-    } else if flagged {
-        format!("{low} low · {expiring} expiring")
-    } else {
-        "stock levels fine".to_owned()
-    };
-    let protocol_note = if running > 0 {
-        format!("{running} running")
-    } else {
-        "none running".to_owned()
-    };
-    let notebook_note = format!("last {last}");
-    let culture_count = lab.cultures.len().to_string();
-    let reagent_count = lab.reagents.len().to_string();
-    let protocol_count = lab.protocols.len().to_string();
-    let notebook_count = lab.notebook.len().to_string();
-
-    ui.columns(4, |cols| {
-        theme::stat(
-            &mut cols[0],
-            &culture_count,
-            "Cell lines",
-            &culture_note,
-            if needs > 0 { Tone::Warn } else { Tone::Neutral },
-        );
-        theme::stat(
-            &mut cols[1],
-            &reagent_count,
-            "Reagents",
-            &reagent_note,
-            if flagged { Tone::Warn } else { Tone::Neutral },
-        );
-        theme::stat(
-            &mut cols[2],
-            &protocol_count,
-            "Protocols",
-            &protocol_note,
-            if running > 0 {
-                Tone::Accent
-            } else {
-                Tone::Neutral
-            },
-        );
-        theme::stat(
-            &mut cols[3],
-            &notebook_count,
-            "Notebook entries",
-            &notebook_note,
-            Tone::Neutral,
-        );
-    });
-
-    ui.add_space(14.0);
+fn open(st: &mut UiState, target: Target) {
+    st.search.clear();
+    match target {
+        Target::Note(id) => {
+            st.view = View::Notebook;
+            st.selected_note = Some(id);
+        }
+        Target::Protocol(id) => {
+            st.view = View::Protocols;
+            st.selected_protocol = Some(id);
+        }
+        Target::Culture(id) => {
+            st.view = View::Culture;
+            st.culture_tab = CultureTab::Growing;
+            st.selected_culture = Some(id);
+        }
+        Target::Reagent(id) => {
+            st.view = View::Inventory;
+            st.selected_reagent = Some(id);
+        }
+    }
 }
 
-fn alerts_card(ui: &mut egui::Ui, alerts: &[Alert], st: &mut UiState) {
-    let p = theme::palette(ui);
-    theme::card(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Needs attention").size(14.0).color(p.text));
-            ui.add_space(4.0);
-            if !alerts.is_empty() {
-                theme::badge(ui, &alerts.len().to_string(), Tone::Warn);
+pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+    theme::page(ui, 1120.0, |ui| {
+        let alerts = collect_alerts(lab);
+        let subtitle = format!("{} · {}", weekday_name(today()), format_date(today()));
+        theme::page_header(ui, "Overview", &subtitle, |ui| {
+            if theme::primary_button(ui, "New entry").clicked() {
+                actions::new_note(lab, st);
+                *dirty = true;
             }
         });
-        ui.add_space(8.0);
 
-        if alerts.is_empty() {
-            ui.label(
-                RichText::new(
-                    "Nothing needs attention. No line is above 85% confluency, and no reagent expires in the next 30 days.",
-                )
-                .size(12.0)
-                .color(p.muted),
-            );
+        if lab.is_empty() {
+            onboarding(ui, lab, st, dirty);
             return;
         }
 
-        for (index, alert) in alerts.iter().take(7).enumerate() {
-            if index > 0 {
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(6.0);
-            }
-            ui.horizontal(|ui| {
-                ui.add_space(2.0);
-                theme::dot(ui, theme::tone_fg(&p, alert.tone));
-                ui.add_space(2.0);
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(&alert.title).size(12.5).color(p.text));
-                    ui.label(RichText::new(&alert.detail).size(11.0).color(p.muted));
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(egui::Button::new(RichText::new("Open").size(11.0)))
-                        .clicked()
-                    {
-                        match alert.target {
-                            Target::Note(id) => {
-                                st.view = View::Notebook;
-                                st.selected_note = Some(id);
-                                st.search.clear();
-                            }
-                            Target::Protocol(id) => {
-                                st.view = View::Protocols;
-                                st.selected_protocol = Some(id);
-                                st.search.clear();
-                            }
-                            Target::Culture(id) => {
-                                st.view = View::Culture;
-                                st.selected_culture = Some(id);
-                                st.search.clear();
-                            }
-                            Target::Reagent(id) => {
-                                st.view = View::Inventory;
-                                st.selected_reagent = Some(id);
-                                st.search.clear();
-                            }
-                            Target::Timers => st.view = View::Timers,
-                        }
-                    }
-                });
+        if ui.available_width() < 820.0 {
+            attention(ui, &alerts, st);
+            bench(ui, lab, st);
+            recent(ui, lab, st);
+        } else {
+            ui.columns(2, |cols| {
+                attention(&mut cols[0], &alerts, st);
+                recent(&mut cols[0], lab, st);
+                bench(&mut cols[1], lab, st);
             });
         }
-        if alerts.len() > 7 {
-            ui.add_space(6.0);
-            theme::caption(ui, &format!("{} more not shown", alerts.len() - 7));
+
+        if lab.cultures.is_empty() || lab.protocols.is_empty() || lab.reagents.is_empty() {
+            gaps(ui, lab, st, dirty);
         }
     });
 }
 
-fn bench_card(ui: &mut egui::Ui, lab: &Lab, st: &mut UiState) {
+fn attention(ui: &mut Ui, alerts: &[Alert], st: &mut UiState) {
+    theme::section(ui, "Needs attention");
+    if alerts.is_empty() {
+        theme::caption(
+            ui,
+            "Nothing: no line is above 85% confluency, and no reagent expires in the next 30 days.",
+        );
+    }
     let p = theme::palette(ui);
-    theme::card(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new("Now on the bench").size(14.0).color(p.text));
-        ui.add_space(8.0);
-
-        let now = Local::now();
-        let mut any = false;
-
-        for timer in &lab.timers {
-            if timer.is_running() || timer.done {
-                any = true;
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new(timer.display_label())
-                                .size(12.5)
-                                .color(p.text),
-                        );
-                        ui.label(
-                            RichText::new(if timer.done {
-                                "finished".to_owned()
-                            } else {
-                                format!("{} left", format_duration(timer.remaining_secs(now)))
-                            })
-                            .size(10.5)
-                            .color(if timer.done {
-                                p.warn
-                            } else {
-                                p.muted
-                            }),
-                        );
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format_duration(timer.remaining_secs(now)))
-                                .size(15.0)
-                                .monospace()
-                                .color(p.text),
-                        );
-                    });
-                });
-                ui.add_space(4.0);
-            }
+    for (index, alert) in alerts.iter().take(7).enumerate() {
+        let color = theme::tone_fg(&p, alert.tone);
+        if theme::list_item(
+            ui,
+            ("alert", index),
+            &alert.title,
+            &alert.detail,
+            Some((kind(alert.target), color)),
+            false,
+        )
+        .clicked()
+        {
+            open(st, alert.target);
         }
-
-        for protocol in &lab.protocols {
-            if let Some(run) = &protocol.run {
-                any = true;
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new(protocol.display_name())
-                                .size(12.5)
-                                .color(p.text),
-                        );
-                        ui.label(
-                            RichText::new(format!(
-                                "Step {} of {}",
-                                run.step + 1,
-                                protocol.steps.len().max(1)
-                            ))
-                            .size(10.5)
-                            .color(p.muted),
-                        );
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format_duration(protocol.elapsed_secs(now)))
-                                .size(13.0)
-                                .monospace()
-                                .color(p.accent),
-                        );
-                    });
-                });
-                ui.add_space(4.0);
-            }
-        }
-
-        if !any {
-            ui.label(
-                RichText::new("No timer or protocol run is active.")
-                    .size(12.0)
-                    .color(p.muted),
-            );
-            ui.add_space(8.0);
-        }
-
-        ui.separator();
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            if ui.button("Timers").clicked() {
-                st.view = View::Timers;
-            }
-            if ui.button("Protocols").clicked() {
-                st.view = View::Protocols;
-                st.search.clear();
-            }
-        });
-    });
+    }
+    if alerts.len() > 7 {
+        theme::caption(ui, &format!("{} more not shown", alerts.len() - 7));
+    }
 }
 
-fn recent_card(ui: &mut egui::Ui, lab: &Lab, st: &mut UiState) {
+fn bench(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
+    theme::section(ui, "On the bench");
     let p = theme::palette(ui);
+    let now = Local::now();
+    let mut any = false;
+
+    for timer in &lab.timers {
+        let finished = timer.done && !timer.acknowledged;
+        if !timer.is_running() && !finished {
+            continue;
+        }
+        any = true;
+        let (state, right, color) = if finished {
+            ("Timer finished", "Done".to_owned(), p.warn)
+        } else {
+            (
+                "Timer running",
+                format_duration(timer.remaining_secs(now)),
+                p.text,
+            )
+        };
+        if theme::list_item(
+            ui,
+            ("bench-timer", timer.id),
+            timer.display_label(),
+            state,
+            Some((&right, color)),
+            false,
+        )
+        .clicked()
+        {
+            st.view = View::Timers;
+        }
+    }
+
+    for protocol in &lab.protocols {
+        let Some(run) = &protocol.run else { continue };
+        any = true;
+        let step = format!(
+            "Protocol running, step {} of {}",
+            run.step + 1,
+            protocol.steps.len().max(1)
+        );
+        if theme::list_item(
+            ui,
+            ("bench-protocol", protocol.id),
+            protocol.display_name(),
+            &step,
+            Some((&format_duration(protocol.elapsed_secs(now)), p.accent)),
+            false,
+        )
+        .clicked()
+        {
+            open(st, Target::Protocol(protocol.id));
+        }
+    }
+
+    if !any {
+        theme::caption(ui, "No timer or protocol run is active.");
+    }
+}
+
+fn recent(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
+    theme::section(ui, "Recent entries");
     let mut notes: Vec<_> = lab.notebook.iter().collect();
     notes.sort_by(|a, b| b.date.cmp(&a.date).then(b.created.cmp(&a.created)));
-
-    theme::card(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Recent entries").size(14.0).color(p.text));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(egui::Button::new(RichText::new("Open notebook").size(11.0)))
-                    .clicked()
-                {
-                    st.view = View::Notebook;
-                    st.search.clear();
-                }
-            });
-        });
-        ui.add_space(6.0);
-
-        if notes.is_empty() {
-            ui.label(
-                RichText::new("Nothing written yet. Start with what you did today.")
-                    .size(12.0)
-                    .color(p.muted),
-            );
-            return;
+    if notes.is_empty() {
+        theme::caption(ui, "Nothing written yet. Start with what you did today.");
+    }
+    for note in notes.into_iter().take(4) {
+        let meta = format!("{} · {}", short_date(note.date), note.status.label());
+        if theme::list_item(
+            ui,
+            ("recent", note.id),
+            note.display_title(),
+            &meta,
+            None,
+            false,
+        )
+        .clicked()
+        {
+            open(st, Target::Note(note.id));
         }
-
-        for note in notes.into_iter().take(4) {
-            let meta = format!("{} · {}", short_date(note.date), note.status.label());
-            if theme::list_item(
-                ui,
-                ("recent", note.id),
-                note.display_title(),
-                &meta,
-                None,
-                false,
-            )
-            .clicked()
-            {
-                st.view = View::Notebook;
-                st.selected_note = Some(note.id);
-                st.search.clear();
-            }
-        }
-    });
+    }
 }
 
-fn gaps(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
-    let p = theme::palette(ui);
-    let mut items: Vec<(&str, &str, &str)> = Vec::new();
-    if lab.cultures.is_empty() {
-        items.push((
-            "Add a cell line",
+/// A title, what it is for, and the button that does it.
+fn offer(ui: &mut Ui, title: &str, body: &str, button: &str) -> bool {
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            clicked = ui.button(button).clicked();
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.label(title);
+                ui.label(
+                    RichText::new(body)
+                        .size(T_LABEL)
+                        .color(theme::palette(ui).muted),
+                );
+            });
+        });
+    });
+    ui.add_space(SP_SM);
+    clicked
+}
+
+fn gaps(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+    theme::section(ui, "Fill in the rest of the bench");
+    if lab.cultures.is_empty()
+        && offer(
+            ui,
+            "Cell line",
             "Track passage, confluency and feeding for each line you keep in culture.",
-            "culture",
-        ));
+            "Add a cell line",
+        )
+    {
+        actions::new_culture(lab, st);
+        *dirty = true;
     }
-    if lab.reagents.is_empty() {
-        items.push((
-            "Add a reagent",
+    if lab.reagents.is_empty()
+        && offer(
+            ui,
+            "Reagent",
             "Lots, locations and expiry dates, so nothing runs out mid-experiment.",
-            "reagent",
-        ));
+            "Add a reagent",
+        )
+    {
+        actions::new_reagent(lab, st);
+        *dirty = true;
     }
-    if lab.protocols.is_empty() {
-        items.push((
-            "Write a protocol",
+    if lab.protocols.is_empty()
+        && offer(
+            ui,
+            "Protocol",
             "Turn a repeated procedure into timed, checkable steps.",
-            "protocol",
-        ));
+            "Write a protocol",
+        )
+    {
+        actions::new_protocol(lab, st);
+        *dirty = true;
     }
-    if items.is_empty() {
-        return;
-    }
-
-    theme::soft_panel(ui, |ui| {
-        ui.label(
-            RichText::new("Fill in the rest of the bench")
-                .size(13.0)
-                .color(p.text),
-        );
-        ui.add_space(6.0);
-        for (title, body, kind) in items {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(title).size(12.0).color(p.text));
-                    ui.label(RichText::new(body).size(11.0).color(p.muted));
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Add").clicked() {
-                        match kind {
-                            "culture" => actions::new_culture(lab, st),
-                            "reagent" => actions::new_reagent(lab, st),
-                            _ => actions::new_protocol(lab, st),
-                        }
-                        *dirty = true;
-                    }
-                });
-            });
-        }
-    });
 }
 
-fn onboarding(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
-    let p = theme::palette(ui);
-    theme::card(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new("Set up the bench").size(16.0).color(p.text));
-        ui.add_space(3.0);
-        ui.label(
-            RichText::new(
-                "LabTools keeps the daily record, the procedures and the stock that supports them. Start with whichever is most useful today.",
-            )
-            .size(12.5)
-            .color(p.muted),
-        );
-        ui.add_space(14.0);
+fn onboarding(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+    ui.set_max_width(ui.available_width().min(theme::FORM_WIDTH));
+    theme::section(ui, "Set up the bench");
+    ui.label("LabTools keeps the daily record, the procedures and the stock that supports them. Start with whichever is most useful today.");
+    ui.add_space(SP_XL);
 
-        let rows = [
-            (
-                "01",
-                "Cell culture",
-                "A line, its medium, passage number and confluency.",
-            ),
-            (
-                "02",
-                "Protocol",
-                "A procedure broken into timed steps you can run.",
-            ),
-            (
-                "03",
-                "Notebook entry",
-                "What you did, what you used, what happened.",
-            ),
-        ];
-        for (number, title, body) in rows {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(number).size(11.0).monospace().color(p.muted));
-                ui.add_space(4.0);
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(title).size(12.5).color(p.text));
-                    ui.label(RichText::new(body).size(11.0).color(p.muted));
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(4.0);
-                    let label = match number {
-                        "01" => "Add line",
-                        "02" => "New protocol",
-                        _ => "Write entry",
-                    };
-                    if ui.button(label).clicked() {
-                        match number {
-                            "01" => actions::new_culture(lab, st),
-                            "02" => actions::new_protocol(lab, st),
-                            _ => actions::new_note(lab, st),
-                        }
-                        *dirty = true;
-                    }
-                });
-            });
-            ui.add_space(4.0);
-        }
-
-        ui.add_space(8.0);
-        ui.separator();
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("Want to see a populated lab first?")
-                    .size(11.5)
-                    .color(p.muted),
-            );
-            if ui.button("Load example lab").clicked() {
-                st.load_example_confirm = true;
-            }
-        });
-    });
-}
-
-fn ago(dt: chrono::DateTime<Local>) -> String {
-    let secs = (Local::now() - dt).num_seconds().max(0);
-    if secs < 60 {
-        "just now".to_owned()
-    } else if secs < 3600 {
-        format!("{} min ago", secs / 60)
-    } else if secs < 86_400 {
-        format!("{} h ago", secs / 3600)
-    } else {
-        format!("{} days ago", secs / 86_400)
+    if offer(
+        ui,
+        "Cell culture",
+        "A line, its medium, passage number and confluency.",
+        "Add line",
+    ) {
+        actions::new_culture(lab, st);
+        *dirty = true;
     }
+    if offer(
+        ui,
+        "Protocol",
+        "A procedure broken into timed steps you can run.",
+        "New protocol",
+    ) {
+        actions::new_protocol(lab, st);
+        *dirty = true;
+    }
+    if offer(
+        ui,
+        "Notebook entry",
+        "What you did, what you used, what happened.",
+        "Write entry",
+    ) {
+        actions::new_note(lab, st);
+        *dirty = true;
+    }
+
+    ui.add_space(SP_XL);
+    ui.horizontal_wrapped(|ui| {
+        theme::caption(ui, "Want to see a populated lab first?");
+        if ui.button("Load example lab").clicked() {
+            st.load_example_confirm = true;
+        }
+    });
 }

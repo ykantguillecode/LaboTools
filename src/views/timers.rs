@@ -1,191 +1,121 @@
 //! Bench timers that keep running while you do something else.
 
 use chrono::Local;
-use egui::{RichText, vec2};
+use egui::RichText;
 
 use crate::actions;
 use crate::app::UiState;
 use crate::model::{BenchTimer, format_duration};
-use crate::theme::{self, Tone};
+use crate::theme::{self, SP_MD, SP_SM, T_LABEL, T_READOUT};
 
 pub fn show(ui: &mut egui::Ui, lab: &mut crate::model::Lab, st: &mut UiState, dirty: &mut bool) {
     let mut start_request = false;
     let mut remove_request = None;
     let now = Local::now();
 
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(26, 20))
-                .show(ui, |ui| {
-                    theme::cap_content(ui, 1000.0);
-                    let p = theme::palette(ui);
+    theme::page(ui, 1000.0, |ui| {
+        let p = theme::palette(ui);
 
-                    theme::page_header(
-                        ui,
-                        "Timers",
-                        "Bench timers keep counting while you work elsewhere in the app.",
-                        |ui| {
-                            if !lab.timers.is_empty()
-                                && theme::primary_button(ui, "New timer").clicked()
-                            {
-                                st.timer_form = !st.timer_form;
-                            }
-                        },
-                    );
+        theme::page_header(
+            ui,
+            "Timers",
+            "Bench timers keep counting while you work elsewhere in the app.",
+            |ui| {
+                // With the form open, "Start timer" owns the fill.
+                let clicked = if st.timer_form {
+                    ui.button("New timer").clicked()
+                } else {
+                    theme::primary_button(ui, "New timer").clicked()
+                };
+                if clicked {
+                    st.timer_form = !st.timer_form;
+                }
+            },
+        );
 
-                    let finished: Vec<String> = lab
-                        .timers
-                        .iter()
-                        .filter(|t| t.done && !t.acknowledged)
-                        .map(|t| t.display_label().to_owned())
-                        .collect();
-                    if !finished.is_empty() {
-                        theme::soft_panel(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                theme::dot(ui, p.warn);
-                                ui.vertical(|ui| {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} finished",
-                                            finished.join(", ")
-                                        ))
-                                        .size(12.5)
-                                        .color(p.warn),
-                                    );
-                                    ui.label(
-                                        RichText::new("Reset the timer or dismiss this notice.")
-                                            .size(11.0)
-                                            .color(p.muted),
-                                    );
-                                });
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui.button("Dismiss").clicked() {
-                                            for timer in &mut lab.timers {
-                                                if timer.done {
-                                                    timer.acknowledged = true;
-                                                }
-                                            }
-                                            *dirty = true;
-                                        }
-                                    },
-                                );
-                            });
-                        });
-                        ui.add_space(12.0);
-                    }
-
-                    if st.timer_form {
-                        theme::card(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.label(RichText::new("Start a timer").size(13.0).color(p.text));
-                            ui.add_space(6.0);
-                            ui.horizontal_top(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.set_width(260.0);
-                                    theme::text(ui, "Label", &mut st.timer_label);
-                                });
-                                ui.add_space(10.0);
-                                ui.vertical(|ui| {
-                                    ui.set_width(115.0);
-                                    ui.label(
-                                        RichText::new("Minutes").size(11.0).color(p.muted),
-                                    );
-                                    ui.add_space(1.0);
-                                    ui.add(
-                                        egui::DragValue::new(&mut st.timer_minutes)
-                                            .range(0..=1440)
-                                            .suffix(" min"),
-                                    );
-                                });
-                                ui.add_space(6.0);
-                                ui.vertical(|ui| {
-                                    ui.set_width(100.0);
-                                    ui.label(
-                                        RichText::new("Seconds").size(11.0).color(p.muted),
-                                    );
-                                    ui.add_space(1.0);
-                                    ui.add(
-                                        egui::DragValue::new(&mut st.timer_seconds)
-                                            .range(0..=59)
-                                            .suffix(" s"),
-                                    );
-                                });
-                                ui.add_space(10.0);
-                                ui.vertical(|ui| {
-                                    ui.label(
-                                        RichText::new("Presets").size(11.0).color(p.muted),
-                                    );
-                                    ui.add_space(1.0);
-                                    ui.horizontal(|ui| {
-                                        for minutes in [1u32, 5, 10, 15, 30] {
-                                            if ui.small_button(format!("{minutes} min")).clicked()
-                                            {
-                                                st.timer_minutes = minutes;
-                                                st.timer_seconds = 0;
-                                            }
-                                        }
-                                    });
-                                });
-                            });
-                            ui.add_space(8.0);
-                            ui.horizontal(|ui| {
-                                let secs = st.timer_minutes * 60 + st.timer_seconds;
-                                let button = egui::Button::new(
-                                    RichText::new("Start timer").size(12.5).color(p.on_accent),
-                                )
-                                .fill(p.accent)
-                                .min_size(vec2(0.0, 28.0));
-                                if ui
-                                    .add_enabled(secs > 0, button)
-                                    .on_disabled_hover_text("Set a duration above zero")
-                                    .clicked()
-                                {
-                                    start_request = true;
-                                }
-                                if ui.button("Cancel").clicked() {
-                                    st.timer_form = false;
-                                }
-                                ui.label(
-                                    RichText::new("No sound: the timer shows in the sidebar count and Overview.")
-                                        .size(10.5)
-                                        .color(p.muted),
-                                );
-                            });
-                        });
-                        ui.add_space(14.0);
-                    }
-
-                    if lab.timers.is_empty() {
-                        if theme::empty_state(
-                            ui,
-                            "No timers running",
-                            "Incubations, spins, blocking steps. Set one here and keep working.",
-                            "New timer",
-                        ) {
-                            st.timer_form = true;
+        let finished: Vec<String> = lab
+            .timers
+            .iter()
+            .filter(|t| t.done && !t.acknowledged)
+            .map(|t| t.display_label().to_owned())
+            .collect();
+        if !finished.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("{} finished", finished.join(", "))).color(p.warn));
+                if ui.button("Dismiss").clicked() {
+                    for timer in &mut lab.timers {
+                        if timer.done {
+                            timer.acknowledged = true;
                         }
-                    } else {
-                        let ids: Vec<u64> = lab.timers.iter().map(|t| t.id).collect();
-                        let columns = if ui.available_width() < 680.0 { 1 } else { 2 };
-                        ui.columns(columns, |cols| {
-                            for (index, id) in ids.iter().enumerate() {
-                                let col = &mut cols[index % columns];
-                                if let Some(position) =
-                                    lab.timers.iter().position(|t| t.id == *id)
-                                {
-                                    let timer = &mut lab.timers[position];
-                                    timer_card(col, timer, now, dirty, &mut remove_request);
-                                    col.add_space(10.0);
-                                }
-                            }
-                        });
                     }
-                });
-        });
+                    *dirty = true;
+                }
+            });
+            ui.add_space(SP_MD);
+        }
+
+        if st.timer_form {
+            theme::text(ui, "Label", &mut st.timer_label);
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut st.timer_minutes)
+                        .range(0..=1440)
+                        .suffix(" min"),
+                );
+                ui.add(
+                    egui::DragValue::new(&mut st.timer_seconds)
+                        .range(0..=59)
+                        .suffix(" s"),
+                );
+                theme::caption(ui, "Presets");
+                for minutes in [1u32, 5, 10, 15, 30] {
+                    if ui.button(format!("{minutes} min")).clicked() {
+                        st.timer_minutes = minutes;
+                        st.timer_seconds = 0;
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                let secs = st.timer_minutes * 60 + st.timer_seconds;
+                let button = theme::primary(ui, "Start timer");
+                if ui
+                    .add_enabled(secs > 0, button)
+                    .on_disabled_hover_text("Set a duration above zero")
+                    .clicked()
+                {
+                    start_request = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    st.timer_form = false;
+                }
+            });
+            theme::caption(
+                ui,
+                "No sound: the timer shows in the sidebar count and Overview.",
+            );
+            ui.add_space(SP_MD);
+        }
+
+        if lab.timers.is_empty() {
+            theme::caption(
+                ui,
+                "No timers yet. Incubations, spins, blocking steps: set one and keep working.",
+            );
+        } else {
+            let ids: Vec<u64> = lab.timers.iter().map(|t| t.id).collect();
+            let columns = if ui.available_width() < 680.0 { 1 } else { 2 };
+            ui.columns(columns, |cols| {
+                for (index, id) in ids.iter().enumerate() {
+                    let col = &mut cols[index % columns];
+                    if let Some(position) = lab.timers.iter().position(|t| t.id == *id) {
+                        let timer = &mut lab.timers[position];
+                        timer_card(col, timer, now, dirty, &mut remove_request);
+                        col.add_space(SP_SM);
+                    }
+                }
+            });
+        }
+    });
 
     if start_request {
         let secs = st.timer_minutes * 60 + st.timer_seconds;
@@ -281,7 +211,7 @@ fn timer_card(
                 egui::TextEdit::singleline(&mut timer.label)
                     .frame(egui::Frame::NONE)
                     .desired_width((ui.available_width() - 90.0).max(60.0))
-                    .font(egui::FontId::proportional(13.0))
+                    .font(egui::TextStyle::Body)
                     .hint_text("Timer label"),
             );
             if response.changed() {
@@ -289,20 +219,20 @@ fn timer_card(
             }
             response.context_menu(|ui| timer_menu(ui, timer, dirty, remove_request));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if timer.done {
-                    theme::badge(ui, "Finished", Tone::Ok);
+                let (text, color) = if timer.done {
+                    ("Finished", p.ok)
                 } else if timer.is_running() {
-                    theme::badge(ui, "Running", Tone::Accent);
+                    ("Running", p.accent)
                 } else {
-                    theme::badge(ui, "Paused", Tone::Neutral);
-                }
+                    ("Paused", p.muted)
+                };
+                ui.label(RichText::new(text).size(T_LABEL).color(color));
             });
         });
-        ui.add_space(2.0);
         ui.horizontal(|ui| {
             let clock = ui.label(
                 RichText::new(format_duration(remaining))
-                    .size(31.0)
+                    .size(T_READOUT)
                     .monospace()
                     .color(if timer.done {
                         p.ok
@@ -319,13 +249,13 @@ fn timer_card(
                         "of {}",
                         format_duration(timer.duration_secs as i64)
                     ))
-                    .size(10.5)
+                    .size(T_LABEL)
                     .color(p.muted),
                 );
             });
         });
         let height = 8.0;
-        let radius = egui::CornerRadius::same(4);
+        let radius = theme::RADIUS;
         let (track, _) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), height),
             egui::Sense::hover(),
@@ -339,47 +269,34 @@ fn timer_card(
                 painter.rect_filled(bar, radius, if timer.done { p.ok } else { p.accent });
             }
         }
-        ui.add_space(8.0);
+        ui.add_space(SP_SM);
         ui.horizontal(|ui| {
             if timer.is_running() {
                 if ui.button("Pause").clicked() {
                     timer.pause(now);
                     *dirty = true;
                 }
-            } else if timer.done {
-                let button =
-                    egui::Button::new(RichText::new("Reset").size(12.0).color(p.on_accent))
-                        .fill(p.accent);
-                if ui.add(button).clicked() {
-                    timer.reset();
-                    *dirty = true;
-                }
-            } else {
-                let button = egui::Button::new(
-                    RichText::new(if timer.paused_secs == timer.duration_secs {
-                        "Start"
-                    } else {
-                        "Resume"
-                    })
-                    .size(12.0)
-                    .color(p.on_accent),
-                )
-                .fill(p.accent);
-                if ui.add(button).clicked() {
+            } else if !timer.done {
+                let label = if timer.paused_secs == timer.duration_secs {
+                    "Start"
+                } else {
+                    "Resume"
+                };
+                if ui.button(label).clicked() {
                     timer.start(now);
                     *dirty = true;
                 }
             }
-            if !timer.done && ui.small_button("+1 min").clicked() {
+            if !timer.done && ui.button("+1 min").clicked() {
                 timer.add_seconds(60);
                 *dirty = true;
             }
-            if ui.small_button("Reset").clicked() {
+            if ui.button("Reset").clicked() {
                 timer.reset();
                 *dirty = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Remove").clicked() {
+                if ui.button("Remove").clicked() {
                     *remove_request = Some(timer.id);
                 }
             });

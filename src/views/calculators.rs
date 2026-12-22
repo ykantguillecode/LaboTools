@@ -1,38 +1,48 @@
 //! Bench calculations. Inputs are kept in memory, results are computed live.
 
-use egui::{RichText, vec2};
+use egui::{RichText, Ui, vec2};
 
 use crate::app::UiState;
 use crate::model::Lab;
-use crate::theme;
+use crate::theme::{self, SP_LG, SP_MD, SP_SM, SP_XL, T_LABEL, T_READOUT, T_SECTION};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CalcTab {
     #[default]
     Molarity,
     Dilution,
+    Serial,
     Nucleic,
     Primer,
     Pcr,
+    Ligation,
     Seeding,
     Centrifuge,
-    Serial,
 }
 
 impl CalcTab {
-    pub const ALL: [(Self, &'static str); 8] = [
+    pub const ALL: [(Self, &'static str); 9] = [
         (Self::Molarity, "Molarity"),
         (Self::Dilution, "Dilution"),
-        (Self::Nucleic, "Nucleic acid"),
+        (Self::Serial, "Serial dilution"),
+        (Self::Nucleic, "Quantification"),
         (Self::Primer, "Primer Tm"),
         (Self::Pcr, "PCR mix"),
+        (Self::Ligation, "Ligation"),
         (Self::Seeding, "Seeding"),
         (Self::Centrifuge, "Centrifuge"),
-        (Self::Serial, "Serial dilution"),
+    ];
+
+    /// `ALL` cut into the headings of the list.
+    const GROUPS: [(&'static str, std::ops::Range<usize>); 4] = [
+        ("Solutions", 0..3),
+        ("Nucleic acids", 3..7),
+        ("Cells", 7..8),
+        ("Equipment", 8..9),
     ];
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct CalcState {
     pub tab: CalcTab,
     pub molarity: Molarity,
@@ -40,25 +50,10 @@ pub struct CalcState {
     pub nucleic: Nucleic,
     pub primer: Primer,
     pub pcr: Pcr,
+    pub ligation: Ligation,
     pub seeding: Seeding,
     pub centrifuge: Centrifuge,
     pub serial: Serial,
-}
-
-impl Default for CalcState {
-    fn default() -> Self {
-        Self {
-            tab: CalcTab::Molarity,
-            molarity: Molarity::default(),
-            dilution: Dilution::default(),
-            nucleic: Nucleic::default(),
-            primer: Primer::default(),
-            pcr: Pcr::default(),
-            seeding: Seeding::default(),
-            centrifuge: Centrifuge::default(),
-            serial: Serial::default(),
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -145,13 +140,168 @@ impl Default for Nucleic {
 #[derive(Clone, Debug)]
 pub struct Primer {
     pub sequence: String,
+    pub na_mm: f64,
+    /// Total strand concentration.
+    pub oligo_nm: f64,
 }
 
 impl Default for Primer {
     fn default() -> Self {
         Self {
             sequence: "AGCGGTACCGTAGCTTGACA".to_owned(),
+            na_mm: 50.0,
+            oligo_nm: 250.0,
         }
+    }
+}
+
+fn is_acgt(c: char) -> bool {
+    matches!(c, 'A' | 'C' | 'G' | 'T')
+}
+
+/// IUPAC complement; `None` for anything that is not a DNA code.
+fn complement(c: char) -> Option<char> {
+    Some(match c {
+        'A' => 'T',
+        'T' => 'A',
+        'C' => 'G',
+        'G' => 'C',
+        'R' => 'Y',
+        'Y' => 'R',
+        'K' => 'M',
+        'M' => 'K',
+        'B' => 'V',
+        'V' => 'B',
+        'D' => 'H',
+        'H' => 'D',
+        'S' | 'W' | 'N' => c,
+        _ => return None,
+    })
+}
+
+fn reverse_complement(seq: &str) -> Option<String> {
+    seq.chars().rev().map(complement).collect()
+}
+
+/// Nearest-neighbour enthalpy (kcal/mol) and entropy (cal/mol/K) at 1 M NaCl,
+/// SantaLucia 1998, terminal and symmetry terms included. `seq` is ACGT only.
+fn thermodynamics(seq: &str) -> (f64, f64) {
+    let (mut dh, mut ds) = (0.0, 0.0);
+    for pair in seq.as_bytes().windows(2) {
+        let (h, s) = match pair {
+            b"AA" | b"TT" => (-7.9, -22.2),
+            b"AT" => (-7.2, -20.4),
+            b"TA" => (-7.2, -21.3),
+            b"CA" | b"TG" => (-8.5, -22.7),
+            b"GT" | b"AC" => (-8.4, -22.4),
+            b"CT" | b"AG" => (-7.8, -21.0),
+            b"GA" | b"TC" => (-8.2, -22.2),
+            b"CG" => (-10.6, -27.2),
+            b"GC" => (-9.8, -24.4),
+            b"GG" | b"CC" => (-8.0, -19.9),
+            _ => (f64::NAN, f64::NAN),
+        };
+        dh += h;
+        ds += s;
+    }
+    for end in [seq.chars().next(), seq.chars().last()]
+        .into_iter()
+        .flatten()
+    {
+        let (h, s) = if matches!(end, 'G' | 'C') {
+            (0.1, -2.8)
+        } else {
+            (2.3, 4.1)
+        };
+        dh += h;
+        ds += s;
+    }
+    if self_complementary(seq) {
+        ds -= 1.4;
+    }
+    (dh, ds)
+}
+
+fn self_complementary(seq: &str) -> bool {
+    reverse_complement(seq).is_some_and(|rc| rc == seq)
+}
+
+/// Melting temperature in °C with a monovalent salt correction.
+fn nn_tm(seq: &str, na_molar: f64, strand_molar: f64) -> f64 {
+    let (dh, ds) = thermodynamics(seq);
+    let ds = ds + 0.368 * (seq.len() as f64 - 1.0) * na_molar.ln();
+    let x = if self_complementary(seq) { 1.0 } else { 4.0 };
+    1000.0 * dh / (ds + 1.987 * (strand_molar / x).ln()) - 273.15
+}
+
+#[derive(Clone, Debug)]
+pub struct Ligation {
+    pub vector_ng: f64,
+    pub vector_bp: f64,
+    pub insert_bp: f64,
+    /// Insert molecules per vector molecule.
+    pub ratio: f64,
+    pub total_ul: f64,
+    pub vector_stock: f64,
+    pub insert_stock: f64,
+    pub ligase_ul: f64,
+}
+
+impl Default for Ligation {
+    fn default() -> Self {
+        Self {
+            vector_ng: 50.0,
+            vector_bp: 5000.0,
+            insert_bp: 1000.0,
+            ratio: 3.0,
+            total_ul: 20.0,
+            vector_stock: 50.0,
+            insert_stock: 30.0,
+            ligase_ul: 1.0,
+        }
+    }
+}
+
+/// Picomoles of `ng` nanograms of double-stranded DNA of `bp` base pairs.
+fn dsdna_pmol(ng: f64, bp: f64) -> f64 {
+    ng * 1000.0 / (bp * 617.96 + 36.04)
+}
+
+impl Ligation {
+    fn valid(&self) -> bool {
+        positive(&[
+            self.vector_ng,
+            self.vector_bp,
+            self.insert_bp,
+            self.ratio,
+            self.total_ul,
+            self.vector_stock,
+            self.insert_stock,
+        ]) && non_negative(&[self.ligase_ul])
+    }
+
+    fn insert_ng(&self, ratio: f64) -> f64 {
+        self.vector_ng * self.insert_bp / self.vector_bp * ratio
+    }
+
+    fn vector_ul(&self) -> f64 {
+        self.vector_ng / self.vector_stock
+    }
+
+    /// 10x ligase buffer.
+    fn buffer_ul(&self) -> f64 {
+        self.total_ul / 10.0
+    }
+
+    /// Negative when the components do not fit in the reaction.
+    fn water_ul(&self) -> f64 {
+        snap(
+            self.total_ul
+                - self.vector_ul()
+                - self.insert_ng(self.ratio) / self.insert_stock
+                - self.buffer_ul()
+                - self.ligase_ul,
+        )
     }
 }
 
@@ -278,95 +428,116 @@ impl Default for Serial {
     }
 }
 
-pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
-    let _ = (lab, dirty);
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(26, 20))
-                .show(ui, |ui| {
-                    theme::cap_content(ui, 1040.0);
-                    theme::page_header(
-                        ui,
-                        "Calculators",
-                        "Bench arithmetic with units already in the answer.",
-                        |ui| {
-                            ui.label(
-                                RichText::new("Inputs are not written to the lab file")
-                                    .size(10.5)
-                                    .color(theme::palette(ui).muted),
-                            );
-                        },
-                    );
+pub fn show(ui: &mut Ui, _lab: &mut Lab, st: &mut UiState, _dirty: &mut bool) {
+    let narrow = ui.available_width() < 640.0;
+    if !narrow {
+        egui::Panel::left("calculator-list")
+            .resizable(false)
+            .exact_size(170.0)
+            .frame(theme::list_frame(ui))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| list(ui, &mut st.calc.tab));
+            });
+    }
 
-                    theme::tabs(ui, &mut st.calc.tab, &CalcTab::ALL);
-                    ui.add_space(18.0);
+    theme::page(ui, 760.0, |ui| {
+        let title = CalcTab::ALL
+            .iter()
+            .find(|(tab, _)| *tab == st.calc.tab)
+            .map_or("Calculators", |(_, label)| label);
+        theme::page_header(ui, title, "Inputs are not written to the lab file.", |_| {});
 
-                    match st.calc.tab {
-                        CalcTab::Molarity => molarity(ui, &mut st.calc.molarity),
-                        CalcTab::Dilution => dilution(ui, &mut st.calc.dilution),
-                        CalcTab::Nucleic => nucleic(ui, &mut st.calc.nucleic),
-                        CalcTab::Primer => primer(ui, &mut st.calc.primer),
-                        CalcTab::Pcr => pcr(ui, &mut st.calc.pcr),
-                        CalcTab::Seeding => seeding(ui, &mut st.calc.seeding),
-                        CalcTab::Centrifuge => centrifuge(ui, &mut st.calc.centrifuge),
-                        CalcTab::Serial => serial(ui, &mut st.calc.serial),
-                    }
+        if narrow {
+            egui::ComboBox::from_id_salt("calculator-pick")
+                .selected_text(title)
+                .show_ui(ui, |ui| list(ui, &mut st.calc.tab));
+            ui.add_space(SP_MD);
+        }
 
-                    ui.add_space(18.0);
-                    theme::caption(
-                        ui,
-                        "Double-check unit conventions and stock concentrations before you weigh or pipette.",
-                    );
-                });
-        });
+        match st.calc.tab {
+            CalcTab::Molarity => molarity(ui, &mut st.calc.molarity),
+            CalcTab::Dilution => dilution(ui, &mut st.calc.dilution),
+            CalcTab::Serial => serial(ui, &mut st.calc.serial),
+            CalcTab::Nucleic => nucleic(ui, &mut st.calc.nucleic),
+            CalcTab::Primer => primer(ui, &mut st.calc.primer),
+            CalcTab::Pcr => pcr(ui, &mut st.calc.pcr),
+            CalcTab::Ligation => ligation(ui, &mut st.calc.ligation),
+            CalcTab::Seeding => seeding(ui, &mut st.calc.seeding),
+            CalcTab::Centrifuge => centrifuge(ui, &mut st.calc.centrifuge),
+        }
+
+        ui.add_space(SP_LG);
+        theme::caption(
+            ui,
+            "Double-check unit conventions and stock concentrations before you weigh or pipette.",
+        );
+    });
 }
 
-fn layout(
-    ui: &mut egui::Ui,
-    inputs: impl FnOnce(&mut egui::Ui),
-    results: impl FnOnce(&mut egui::Ui),
-) {
-    if ui.available_width() < 660.0 {
+/// The calculators under their headings.
+fn list(ui: &mut Ui, current: &mut CalcTab) {
+    for (heading, range) in CalcTab::GROUPS {
+        theme::caption(ui, heading);
+        for &(tab, label) in &CalcTab::ALL[range] {
+            ui.selectable_value(current, tab, label);
+        }
+        ui.add_space(SP_SM);
+    }
+}
+
+const INPUT_WIDTH: f32 = 320.0;
+
+/// Inputs beside the result while both fit, otherwise above it.
+fn layout(ui: &mut Ui, inputs: impl FnOnce(&mut Ui), results: impl FnOnce(&mut Ui)) {
+    if ui.available_width() < INPUT_WIDTH + SP_XL + 240.0 {
+        ui.set_max_width(ui.available_width().min(INPUT_WIDTH + 80.0));
         inputs(ui);
-        ui.add_space(12.0);
+        ui.add_space(SP_MD);
         results(ui);
     } else {
-        ui.columns(2, |cols| {
-            inputs(&mut cols[0]);
-            results(&mut cols[1]);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(INPUT_WIDTH);
+                inputs(ui);
+            });
+            ui.add_space(SP_XL - ui.spacing().item_spacing.x);
+            ui.vertical(|ui| {
+                ui.set_max_width(ui.available_width().min(400.0));
+                results(ui);
+            });
         });
     }
 }
 
-fn input_card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
-    let p = theme::palette(ui);
-    theme::card(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).size(13.0).color(p.text));
-        ui.add_space(8.0);
-        add(ui);
-    });
+/// A headed run of inputs. No frame: the result is the only card.
+fn input_group(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
+    ui.label(RichText::new(title).font(theme::display(T_SECTION)));
+    ui.add_space(SP_SM);
+    add(ui);
 }
 
-fn number(ui: &mut egui::Ui, label: &str, value: &mut f64, speed: f64, suffix: &str) -> bool {
+/// A short numeric input.
+fn short(ui: &mut Ui, drag: egui::DragValue<'_>) -> egui::Response {
+    let height = ui.spacing().interact_size.y;
+    ui.add_sized(vec2(theme::NUMBER_WIDTH, height), drag)
+}
+
+fn number(ui: &mut Ui, label: &str, value: &mut f64, speed: f64, suffix: &str) -> bool {
     let mut changed = false;
     theme::field(ui, label, |ui| {
-        changed = ui
-            .add(
-                egui::DragValue::new(value)
-                    .speed(speed)
-                    .max_decimals(9)
-                    .suffix(suffix),
-            )
-            .changed();
+        let drag = egui::DragValue::new(value)
+            .speed(speed)
+            .max_decimals(9)
+            .suffix(suffix);
+        changed = short(ui, drag).changed();
     });
     changed
 }
 
 fn result_card(
-    ui: &mut egui::Ui,
+    ui: &mut Ui,
     title: &str,
     value: String,
     unit: &str,
@@ -377,13 +548,17 @@ fn result_card(
     let p = theme::palette(ui);
     theme::card(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).size(11.0).color(p.muted));
-        ui.add_space(2.0);
+        theme::caption(ui, title);
         ui.horizontal(|ui| {
             let copyable = format!("{value} {unit}");
             let number = ui.add(
-                egui::Label::new(RichText::new(&value).size(27.0).monospace().color(p.text))
-                    .sense(egui::Sense::click()),
+                egui::Label::new(
+                    RichText::new(&value)
+                        .size(T_READOUT)
+                        .monospace()
+                        .color(p.text),
+                )
+                .sense(egui::Sense::click()),
             );
             if number.clicked() {
                 ui.ctx().copy_text(copyable.clone());
@@ -395,23 +570,23 @@ fn result_card(
                     ui.close();
                 }
             });
-            ui.label(RichText::new(unit).size(12.0).color(p.muted));
+            theme::caption(ui, unit);
         });
-        ui.add_space(8.0);
+        ui.add_space(SP_SM);
         for (key, val) in rows {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(key).size(11.5).color(p.muted));
+                theme::caption(ui, key);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(val).size(11.5).monospace().color(p.text));
+                    ui.label(RichText::new(val).size(T_LABEL).monospace().color(p.text));
                 });
             });
         }
-        ui.add_space(6.0);
+        ui.add_space(SP_SM);
         let (text, color) = match error {
             Some(error) => (error, p.bad),
             None => (note, p.muted),
         };
-        ui.label(RichText::new(text).size(10.5).color(color));
+        ui.label(RichText::new(text).size(T_LABEL).color(color));
     });
 }
 
@@ -462,12 +637,12 @@ fn too_small(ul: f64) -> bool {
     ul > 0.0 && ul < 0.5
 }
 
-fn molarity(ui: &mut egui::Ui, state: &mut Molarity) {
+fn molarity(ui: &mut Ui, state: &mut Molarity) {
     let snapshot = state.clone();
     layout(
         ui,
         |ui| {
-            input_card(ui, "Solution", |ui| {
+            input_group(ui, "Solution", |ui| {
                 number(ui, "Target concentration", &mut state.molarity, 0.01, " M");
                 number(ui, "Final volume", &mut state.volume_ml, 1.0, " mL");
                 number(ui, "Molecular weight", &mut state.mw, 0.01, " g/mol");
@@ -510,12 +685,12 @@ fn molarity(ui: &mut egui::Ui, state: &mut Molarity) {
     );
 }
 
-fn dilution(ui: &mut egui::Ui, state: &mut Dilution) {
+fn dilution(ui: &mut Ui, state: &mut Dilution) {
     let snapshot = state.clone();
     layout(
         ui,
         |ui| {
-            input_card(ui, "Dilution", |ui| {
+            input_group(ui, "Dilution", |ui| {
                 number(ui, "Stock concentration", &mut state.stock, 1.0, "");
                 number(ui, "Working concentration", &mut state.working, 0.1, "");
                 number(ui, "Final volume", &mut state.final_volume_ml, 1.0, " mL");
@@ -558,12 +733,12 @@ fn dilution(ui: &mut egui::Ui, state: &mut Dilution) {
     );
 }
 
-fn nucleic(ui: &mut egui::Ui, state: &mut Nucleic) {
+fn nucleic(ui: &mut Ui, state: &mut Nucleic) {
     let snapshot = state.clone();
     layout(
         ui,
         |ui| {
-            input_card(ui, "Absorbance", |ui| {
+            input_group(ui, "Absorbance", |ui| {
                 theme::combo(
                     ui,
                     "Sample type",
@@ -626,51 +801,75 @@ fn nucleic(ui: &mut egui::Ui, state: &mut Nucleic) {
     );
 }
 
-fn primer(ui: &mut egui::Ui, state: &mut Primer) {
+fn primer(ui: &mut Ui, state: &mut Primer) {
     let snapshot = state.clone();
     layout(
         ui,
         |ui| {
-            input_card(ui, "Sequence", |ui| {
+            input_group(ui, "Sequence", |ui| {
                 theme::field(ui, "5' to 3'", |ui| {
                     ui.add(
-                        egui::TextEdit::singleline(&mut state.sequence)
+                        egui::TextEdit::multiline(&mut state.sequence)
                             .desired_width(f32::INFINITY)
+                            .desired_rows(2)
                             .font(egui::TextStyle::Monospace)
                             .hint_text("ACGT…"),
                     );
                 });
+                number(ui, "Sodium", &mut state.na_mm, 1.0, " mM");
+                number(ui, "Total strand", &mut state.oligo_nm, 10.0, " nM");
                 theme::caption(
                     ui,
-                    "Wallace rule and the GC formula are estimates; confirm with your polymerase's calculator.",
+                    "Nearest-neighbour, monovalent salt only. Mg2+ and additives are not included, so other calculators can differ by a few degrees.",
                 );
             });
         },
         move |ui| {
             let state = &snapshot;
-            let seq = state
+            let seq: String = state
                 .sequence
-                .trim()
                 .to_uppercase()
                 .chars()
                 .filter(|c| !c.is_whitespace())
-                .collect::<String>();
-            let invalid = seq.chars().any(|c| !matches!(c, 'A' | 'C' | 'G' | 'T'));
-            let usable = !invalid && !seq.is_empty();
-            let length = if usable { seq.len() as f64 } else { f64::NAN };
-            let gc = seq.chars().filter(|c| matches!(c, 'G' | 'C')).count() as f64;
-            let wallace = if usable {
-                2.0 * (length - gc) + 4.0 * gc
+                .collect();
+            let reverse = reverse_complement(&seq).filter(|r| !r.is_empty());
+            let exact = !seq.is_empty() && seq.chars().all(is_acgt);
+            let error = if exact {
+                None
+            } else if seq.is_empty() {
+                Some("Enter a sequence using only A, C, G and T.".to_owned())
+            } else if let Some(bad) = seq.chars().find(|c| complement(*c).is_none()) {
+                Some(format!(
+                    "“{bad}” is not a DNA base. Enter a sequence using only A, C, G and T."
+                ))
+            } else {
+                Some("GC content and Tm need only A, C, G and T.".to_owned())
+            };
+            let length = if reverse.is_some() {
+                seq.len() as f64
             } else {
                 f64::NAN
             };
+            let gc = if exact {
+                seq.chars().filter(|c| matches!(c, 'G' | 'C')).count() as f64
+            } else {
+                f64::NAN
+            };
+            let gc_percent = gc / length * 100.0;
+            let wallace = 2.0 * (length - gc) + 4.0 * gc;
             // The GC formula goes wildly wrong (even negative) on short oligos.
             let gc_formula = if length > 13.0 {
                 64.9 + 41.0 * (gc - 16.4) / length
             } else {
                 f64::NAN
             };
-            let gc_percent = gc / length * 100.0;
+            let salt_ok = positive(&[state.na_mm, state.oligo_nm]);
+            let in_range = (8.0..=60.0).contains(&length);
+            let tm = if exact && salt_ok && in_range {
+                nn_tm(&seq, state.na_mm / 1000.0, state.oligo_nm * 1e-9)
+            } else {
+                f64::NAN
+            };
             let note = if length <= 13.0 {
                 "The GC formula needs more than 13 nt; use the Wallace rule."
             } else if length < 18.0 {
@@ -678,58 +877,58 @@ fn primer(ui: &mut egui::Ui, state: &mut Primer) {
             } else if gc_percent > 65.0 {
                 "High GC content: secondary structure or hairpins are more likely."
             } else {
-                "Estimates assume 50 mM salt. Verify experimentally."
+                "Estimates, not measurements. Verify experimentally."
             };
+            let error = error.or((!salt_ok)
+                .then(|| "Sodium and strand concentration must be above zero.".to_owned()));
             result_card(
                 ui,
-                "Melting temperature",
-                fmt(gc_formula, 1),
+                "Melting temperature, nearest-neighbour",
+                fmt(tm, 1),
                 "°C",
                 &[
+                    (
+                        "GC formula".to_owned(),
+                        format!("{} °C", fmt(gc_formula, 1)),
+                    ),
                     ("Wallace rule".to_owned(), format!("{} °C", fmt(wallace, 1))),
                     ("Length".to_owned(), format!("{} nt", fmt(length, 0))),
                     ("GC content".to_owned(), format!("{}%", fmt(gc_percent, 1))),
                 ],
                 note,
-                (!usable).then_some("Enter a sequence using only A, C, G and T."),
+                error.as_deref(),
             );
+            if exact && !in_range {
+                theme::caption(ui, "Nearest-neighbour Tm is shown for 8 to 60 nt.");
+            }
+            if let Some(reverse) = reverse {
+                ui.add_space(SP_SM);
+                theme::caption(ui, "Reverse complement, 5' to 3'");
+                ui.add(egui::Label::new(RichText::new(&reverse).monospace()).wrap());
+                if ui.button("Copy reverse complement").clicked() {
+                    ui.ctx().copy_text(reverse);
+                }
+            }
         },
     );
 }
 
-fn pcr(ui: &mut egui::Ui, state: &mut Pcr) {
+fn pcr(ui: &mut Ui, state: &mut Pcr) {
     let snapshot = state.clone();
     layout(
         ui,
         |ui| {
-            input_card(ui, "Reaction", |ui| {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(120.0);
-                        ui.label(
-                            RichText::new("Reactions")
-                                .size(11.0)
-                                .color(theme::palette(ui).muted),
-                        );
-                        ui.add(egui::DragValue::new(&mut state.reactions).range(1..=384));
-                    });
-                    ui.add_space(8.0);
-                    ui.vertical(|ui| {
-                        ui.set_width(120.0);
-                        number(ui, "Volume each", &mut state.total_volume, 0.5, " µL");
-                    });
-                    ui.add_space(8.0);
-                    ui.vertical(|ui| {
-                        ui.set_width(110.0);
-                        number(ui, "Overage", &mut state.overage_percent, 1.0, " %");
-                    });
+            input_group(ui, "Reaction", |ui| {
+                theme::field(ui, "Reactions", |ui| {
+                    short(
+                        ui,
+                        egui::DragValue::new(&mut state.reactions).range(1..=384),
+                    );
                 });
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new("Per reaction")
-                        .size(11.0)
-                        .color(theme::palette(ui).muted),
-                );
+                number(ui, "Volume each", &mut state.total_volume, 0.5, " µL");
+                number(ui, "Overage", &mut state.overage_percent, 1.0, " %");
+                ui.add_space(SP_SM);
+                theme::caption(ui, "Per reaction");
                 number(ui, "Buffer", &mut state.buffer, 0.1, " µL");
                 number(ui, "dNTP mix", &mut state.dntp, 0.05, " µL");
                 number(ui, "Forward primer", &mut state.forward, 0.05, " µL");
@@ -774,18 +973,17 @@ fn pcr(ui: &mut egui::Ui, state: &mut Pcr) {
 
             theme::card(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Master mix").size(11.0).color(p.muted));
-                ui.add_space(2.0);
+                theme::caption(ui, "Master mix");
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(fmt(total * scale, 1))
-                            .size(27.0)
+                            .size(T_READOUT)
                             .monospace()
                             .color(p.text),
                     );
-                    ui.label(RichText::new("µL total").size(12.0).color(p.muted));
+                    theme::caption(ui, "µL total");
                 });
-                ui.add_space(8.0);
+                ui.add_space(SP_SM);
 
                 let rows = [
                     ("Buffer", state.buffer),
@@ -798,23 +996,23 @@ fn pcr(ui: &mut egui::Ui, state: &mut Pcr) {
                 ];
                 egui::Grid::new("pcr-table")
                     .num_columns(3)
-                    .spacing(vec2(10.0, 5.0))
+                    .spacing(vec2(SP_LG, SP_SM))
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Component").size(10.5).color(p.muted));
-                        ui.label(RichText::new("Per rxn").size(10.5).color(p.muted));
-                        ui.label(RichText::new("Master mix").size(10.5).color(p.muted));
+                        ui.label(RichText::new("Component").size(T_LABEL).color(p.muted));
+                        ui.label(RichText::new("Per rxn").size(T_LABEL).color(p.muted));
+                        ui.label(RichText::new("Master mix").size(T_LABEL).color(p.muted));
                         ui.end_row();
                         for (name, volume) in rows {
-                            ui.label(RichText::new(name).size(11.5).color(p.text));
+                            ui.label(RichText::new(name).size(T_LABEL).color(p.text));
                             ui.label(
                                 RichText::new(format!("{} µL", fmt(volume, 2)))
-                                    .size(11.0)
+                                    .size(T_LABEL)
                                     .monospace()
                                     .color(p.muted),
                             );
                             ui.label(
                                 RichText::new(format!("{} µL", fmt(volume * scale, 1)))
-                                    .size(11.0)
+                                    .size(T_LABEL)
                                     .monospace()
                                     .color(p.text),
                             );
@@ -822,7 +1020,7 @@ fn pcr(ui: &mut egui::Ui, state: &mut Pcr) {
                         }
                     });
 
-                ui.add_space(6.0);
+                ui.add_space(SP_SM);
                 let error = if !valid {
                     Some(
                         "Volumes and overage cannot be negative; the reaction volume must be above zero.",
@@ -837,13 +1035,13 @@ fn pcr(ui: &mut egui::Ui, state: &mut Pcr) {
                     None
                 };
                 if let Some(error) = error {
-                    ui.label(RichText::new(error).size(10.5).color(p.bad));
+                    ui.label(RichText::new(error).size(T_LABEL).color(p.bad));
                 } else {
                     ui.label(
                         RichText::new(
                             "Template is included above. Add it separately if you pool the master mix without it.",
                         )
-                        .size(10.5)
+                        .size(T_LABEL)
                         .color(p.muted),
                     );
                 }
@@ -852,12 +1050,12 @@ fn pcr(ui: &mut egui::Ui, state: &mut Pcr) {
     );
 }
 
-fn seeding(ui: &mut egui::Ui, state: &mut Seeding) {
+fn seeding(ui: &mut Ui, state: &mut Seeding) {
     let snapshot = state.clone();
     layout(
         ui,
         |ui| {
-            input_card(ui, "Seeding", |ui| {
+            input_group(ui, "Seeding", |ui| {
                 number(
                     ui,
                     "Cell concentration",
@@ -873,11 +1071,10 @@ fn seeding(ui: &mut egui::Ui, state: &mut Seeding) {
                     " cells",
                 );
                 theme::field(ui, "Wells", |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut state.wells)
-                            .range(1..=384)
-                            .speed(1.0),
-                    );
+                    let drag = egui::DragValue::new(&mut state.wells)
+                        .range(1..=384)
+                        .speed(1.0);
+                    short(ui, drag);
                 });
                 number(ui, "Medium per well", &mut state.well_volume_ml, 0.1, " mL");
             });
@@ -926,14 +1123,14 @@ fn seeding(ui: &mut egui::Ui, state: &mut Seeding) {
     );
 }
 
-fn centrifuge(ui: &mut egui::Ui, state: &mut Centrifuge) {
+fn centrifuge(ui: &mut Ui, state: &mut Centrifuge) {
     let snapshot = state.clone();
     layout(
         ui,
         |ui| {
-            input_card(ui, "Rotor", |ui| {
+            input_group(ui, "Rotor", |ui| {
                 theme::tabs(ui, &mut state.mode, &CentrifugeMode::ALL);
-                ui.add_space(10.0);
+                ui.add_space(SP_SM);
                 number(ui, "Rotor radius", &mut state.radius_cm, 0.1, " cm");
                 match state.mode {
                     CentrifugeMode::RpmToRcf => {
@@ -998,30 +1195,18 @@ fn centrifuge(ui: &mut egui::Ui, state: &mut Centrifuge) {
     );
 }
 
-fn serial(ui: &mut egui::Ui, state: &mut Serial) {
+fn serial(ui: &mut Ui, state: &mut Serial) {
     let snapshot = state.clone();
     layout(
         ui,
         |ui| {
-            input_card(ui, "Series", |ui| {
+            input_group(ui, "Series", |ui| {
                 number(ui, "Stock concentration", &mut state.stock, 10.0, "");
                 number(ui, "Dilution factor", &mut state.factor, 1.0, "×");
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(110.0);
-                        ui.label(
-                            RichText::new("Steps")
-                                .size(11.0)
-                                .color(theme::palette(ui).muted),
-                        );
-                        ui.add(egui::DragValue::new(&mut state.steps).range(1..=12));
-                    });
-                    ui.add_space(8.0);
-                    ui.vertical(|ui| {
-                        ui.set_width(120.0);
-                        number(ui, "Volume each", &mut state.volume_ml, 0.1, " mL");
-                    });
+                theme::field(ui, "Steps", |ui| {
+                    short(ui, egui::DragValue::new(&mut state.steps).range(1..=12));
                 });
+                number(ui, "Volume each", &mut state.volume_ml, 0.1, " mL");
                 theme::field(ui, "Concentration unit", |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut state.unit)
@@ -1043,7 +1228,11 @@ fn serial(ui: &mut egui::Ui, state: &mut Serial) {
 
             theme::card(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Dilution series").size(11.0).color(p.muted));
+                ui.label(
+                    RichText::new("Dilution series")
+                        .size(T_LABEL)
+                        .color(p.muted),
+                );
                 ui.label(
                     RichText::new(format!(
                         "Transfer {} into {} diluent, {} times.",
@@ -1051,37 +1240,41 @@ fn serial(ui: &mut egui::Ui, state: &mut Serial) {
                         volume(diluent),
                         state.steps
                     ))
-                    .size(11.5)
+                    .size(T_LABEL)
                     .color(p.text),
                 );
-                ui.add_space(8.0);
+                ui.add_space(SP_SM);
                 egui::Grid::new("serial-table")
                     .num_columns(3)
-                    .spacing(vec2(14.0, 5.0))
+                    .spacing(vec2(SP_LG, SP_SM))
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Tube").size(10.5).color(p.muted));
-                        ui.label(RichText::new("Transfer").size(10.5).color(p.muted));
-                        ui.label(RichText::new("Concentration").size(10.5).color(p.muted));
+                        ui.label(RichText::new("Tube").size(T_LABEL).color(p.muted));
+                        ui.label(RichText::new("Transfer").size(T_LABEL).color(p.muted));
+                        ui.label(RichText::new("Concentration").size(T_LABEL).color(p.muted));
                         ui.end_row();
                         for step in 1..=state.steps {
                             let concentration = state.stock / factor.powi(step as i32);
-                            ui.label(RichText::new(format!("{step}")).size(11.0).color(p.muted));
+                            ui.label(
+                                RichText::new(format!("{step}"))
+                                    .size(T_LABEL)
+                                    .color(p.muted),
+                            );
                             ui.label(
                                 RichText::new(format!("{} µL", fmt(transfer * 1000.0, 0)))
-                                    .size(11.0)
+                                    .size(T_LABEL)
                                     .monospace()
                                     .color(p.muted),
                             );
                             ui.label(
                                 RichText::new(format!("{} {}", fmt(concentration, 2), state.unit))
-                                    .size(11.0)
+                                    .size(T_LABEL)
                                     .monospace()
                                     .color(p.text),
                             );
                             ui.end_row();
                         }
                     });
-                ui.add_space(6.0);
+                ui.add_space(SP_SM);
                 let (text, color) = if !valid {
                     (
                         "Stock and volume must be above zero, and the factor above 1.",
@@ -1098,8 +1291,95 @@ fn serial(ui: &mut egui::Ui, state: &mut Serial) {
                         p.muted,
                     )
                 };
-                ui.label(RichText::new(text).size(10.5).color(color));
+                ui.label(RichText::new(text).size(T_LABEL).color(color));
             });
+        },
+    );
+}
+
+fn ligation(ui: &mut Ui, state: &mut Ligation) {
+    let snapshot = state.clone();
+    layout(
+        ui,
+        |ui| {
+            input_group(ui, "DNA", |ui| {
+                number(ui, "Vector mass", &mut state.vector_ng, 1.0, " ng");
+                number(ui, "Vector length", &mut state.vector_bp, 50.0, " bp");
+                number(ui, "Insert length", &mut state.insert_bp, 50.0, " bp");
+                number(ui, "Insert : vector (molar)", &mut state.ratio, 0.1, " : 1");
+                number(ui, "Vector stock", &mut state.vector_stock, 1.0, " ng/µL");
+                number(ui, "Insert stock", &mut state.insert_stock, 1.0, " ng/µL");
+                number(ui, "Reaction volume", &mut state.total_ul, 1.0, " µL");
+                number(ui, "Ligase", &mut state.ligase_ul, 0.1, " µL");
+            });
+        },
+        move |ui| {
+            let state = &snapshot;
+            let valid = state.valid();
+            let nan = |v: f64| if valid { v } else { f64::NAN };
+            let insert = nan(state.insert_ng(state.ratio));
+            let insert_ul = insert / state.insert_stock;
+            let water = nan(state.water_ul());
+            let error = if !valid {
+                Some(
+                    "Masses, lengths, ratio, stocks and volume must be above zero; ligase cannot be negative."
+                        .to_owned(),
+                )
+            } else if water < 0.0 {
+                Some(format!(
+                    "Components exceed the reaction by {} µL.",
+                    fmt(-water, 2)
+                ))
+            } else if too_small(state.vector_ul()) || too_small(insert_ul) {
+                Some(TOO_SMALL.to_owned())
+            } else {
+                None
+            };
+            let ul = |v: f64| format!("{} µL", fmt(v, 2));
+            let water_shown = if water < 0.0 { f64::NAN } else { water };
+            result_card(
+                ui,
+                "Insert to add",
+                fmt(insert, 1),
+                "ng",
+                &[
+                    ("Insert volume".to_owned(), ul(insert_ul)),
+                    ("Vector volume".to_owned(), ul(nan(state.vector_ul()))),
+                    ("10x buffer".to_owned(), ul(nan(state.buffer_ul()))),
+                    ("Ligase".to_owned(), ul(nan(state.ligase_ul))),
+                    ("Water".to_owned(), ul(water_shown)),
+                    (
+                        "Vector amount".to_owned(),
+                        format!(
+                            "{} pmol",
+                            fmt(nan(dsdna_pmol(state.vector_ng, state.vector_bp)), 5)
+                        ),
+                    ),
+                    (
+                        "Insert amount".to_owned(),
+                        format!("{} pmol", fmt(dsdna_pmol(insert, state.insert_bp), 5)),
+                    ),
+                ],
+                "Keep a vector-only tube as the background control.",
+                error.as_deref(),
+            );
+            ui.add_space(SP_MD);
+            egui::Grid::new("ligation-ratios")
+                .num_columns(3)
+                .spacing(vec2(SP_LG, SP_SM))
+                .show(ui, |ui| {
+                    for head in ["Insert : vector", "Insert mass", "Insert volume"] {
+                        theme::caption(ui, head);
+                    }
+                    ui.end_row();
+                    for ratio in [1.0, 3.0, 5.0] {
+                        let ng = nan(state.insert_ng(ratio));
+                        ui.monospace(format!("1:{ratio}"));
+                        ui.monospace(format!("{} ng", fmt(ng, 1)));
+                        ui.monospace(ul(ng / state.insert_stock));
+                        ui.end_row();
+                    }
+                });
         },
     );
 }
@@ -1208,6 +1488,7 @@ mod tests {
     fn primer_tm_needs_a_long_enough_dna_sequence() {
         let short = Primer {
             sequence: "ATAT".into(),
+            ..Primer::default()
         };
         let h = draw(short, primer);
         assert_eq!(count(&h, "-103"), 0);
@@ -1215,6 +1496,7 @@ mod tests {
 
         let rna = Primer {
             sequence: "AUGCAUGCAUGCAUGC".into(),
+            ..Primer::default()
         };
         let h = draw(rna, primer);
         assert_eq!(count(&h, "only A, C, G and T"), 1);
@@ -1276,5 +1558,76 @@ mod tests {
         let h = draw(state, serial);
         assert_eq!(count(&h, "factor above 1"), 1);
         assert_eq!(count(&h, "Transfer — into — diluent"), 1);
+    }
+
+    #[test]
+    fn nearest_neighbour_matches_the_reference_table() {
+        for (seq, gc, dh, ds, tm, tm_1m) in [
+            ("GTAAAACGACGGCCAGT", 52.94, -133.6, -360.7, 51.67, 66.23),
+            ("CAGGAAACAGCTATGAC", 47.06, -129.9, -356.3, 46.09, 60.56),
+            ("TAATACGACTCACTATAGGG", 40.00, -148.8, -411.2, 46.78, 61.86),
+            ("GAATTCGAATTC", 33.33, -89.2, -252.6, 29.29, 42.26),
+        ] {
+            let (h, s) = thermodynamics(seq);
+            assert!(
+                (h - dh).abs() < 0.05 && (s - ds).abs() < 0.05,
+                "{seq} {h} {s}"
+            );
+            let got = nn_tm(seq, 0.05, 250e-9);
+            assert!((got - tm).abs() < 0.05, "{seq} {got}");
+            let got = nn_tm(seq, 1.0, 250e-9);
+            assert!((got - tm_1m).abs() < 0.05, "{seq} {got}");
+            let count = seq.chars().filter(|c| matches!(c, 'G' | 'C')).count();
+            assert!((count as f64 / seq.len() as f64 * 100.0 - gc).abs() < 0.01);
+        }
+        let (h, s) = thermodynamics("CGTTGA");
+        assert!(
+            (h + 41.2).abs() < 0.05 && (s + 115.4).abs() < 0.05,
+            "{h} {s}"
+        );
+        assert_eq!(
+            reverse_complement("GTAAAACGACGGCCAGT").as_deref(),
+            Some("ACTGGCCGTCGTTTTAC")
+        );
+        assert_eq!(reverse_complement("RKBDSWN").as_deref(), Some("NWSHVMY"));
+        assert_eq!(reverse_complement("ACGU"), None);
+    }
+
+    #[test]
+    fn ligation_matches_the_reference_table() {
+        let l = Ligation::default();
+        assert_eq!((l.insert_ng(3.0), l.insert_ng(1.0)), (30.0, 10.0));
+        assert!((dsdna_pmol(50.0, 5000.0) - 0.01618).abs() < 5e-6);
+        assert!((dsdna_pmol(30.0, 1000.0) - 0.04854).abs() < 5e-6);
+        assert_eq!(
+            (l.vector_ul(), l.buffer_ul(), l.ligase_ul, l.water_ul()),
+            (1.0, 2.0, 1.0, 15.0)
+        );
+    }
+
+    #[test]
+    fn a_ligation_that_cannot_fit_or_be_computed_says_so() {
+        let full = Ligation {
+            total_ul: 3.0,
+            ..Ligation::default()
+        };
+        let h = draw(full, ligation);
+        assert_eq!(count(&h, "exceed the reaction by 0.30 µL"), 1);
+        let zero = Ligation {
+            insert_stock: 0.0,
+            ..Ligation::default()
+        };
+        let h = draw(zero, ligation);
+        assert_eq!(count(&h, "must be above zero"), 1);
+        assert_eq!(count(&h, "NaN") + count(&h, "inf "), 0);
+    }
+
+    #[test]
+    fn the_primer_names_the_first_bad_base() {
+        let bad = Primer {
+            sequence: "ACGTXACGTQ".into(),
+            ..Primer::default()
+        };
+        assert_eq!(count(&draw(bad, primer), "“X” is not a DNA base"), 1);
     }
 }
