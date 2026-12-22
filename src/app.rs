@@ -13,6 +13,7 @@ use crate::notebook::model::NoteStatus;
 use crate::stocks::model::StockKind;
 use crate::storage;
 use crate::theme::{self, Tone};
+use crate::widgets;
 use crate::{
     actions,
     culture::{PassageDraft, ThawDraft},
@@ -327,8 +328,9 @@ fn edge_lines(
 /// An undecorated window has nothing showing where it ends, and the resize bands
 /// are invisible. The border doubles as their affordance: it turns accent on the
 /// edge under the pointer.
-fn paint_border(ctx: &egui::Context, hot: Option<egui::ResizeDirection>) {
-    let p = theme::palette_for(ctx.style_of(ctx.theme()).visuals.dark_mode);
+fn paint_border(ui: &egui::Ui, hot: Option<egui::ResizeDirection>) {
+    let p = theme::palette(ui);
+    let ctx = ui.ctx();
     let rect = ctx.content_rect().shrink(0.5);
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
@@ -702,13 +704,13 @@ impl LabTools {
                             .color(p.text),
                     );
                     ui.label(RichText::new("·").color(p.line));
-                    let lab = theme::elide(
+                    let lab = widgets::elide(
                         ui,
                         self.lab.display_name(),
                         &egui::FontId::proportional(theme::T_LABEL),
                         160.0,
                     );
-                    ui.label(RichText::new(lab).size(theme::T_LABEL).color(p.muted));
+                    widgets::small(ui, lab, p.muted);
 
                     ui.add_space(theme::SP_MD);
                     egui::MenuBar::new().ui(ui, |ui| {
@@ -758,7 +760,7 @@ impl LabTools {
             let Some(now) = pointer else { return };
             ctx.set_cursor_icon(resize_cursor(drag.direction));
             ctx.request_repaint();
-            paint_border(&ctx, Some(drag.direction));
+            paint_border(ui, Some(drag.direction));
 
             // The drag is absolute against the press point, so a frame the window
             // layer drops cannot make the edge drift away from the pointer.
@@ -815,7 +817,7 @@ impl LabTools {
             self.state
                 .notify("The left edge can't resize this window — drag the right or bottom edge.");
         }
-        paint_border(&ctx, hot);
+        paint_border(ui, hot);
     }
 
     fn window_button(&self, ui: &mut egui::Ui, kind: WindowButton) -> bool {
@@ -1105,7 +1107,7 @@ impl LabTools {
                 let mut chosen = None;
                 let mut item = |ui: &mut egui::Ui, view: View, alerts: usize| {
                     let index = View::ALL.iter().position(|v| *v == view).unwrap_or(0);
-                    if theme::nav_item(ui, view.label(), alerts, self.state.view == view)
+                    if widgets::nav_item(ui, view.label(), alerts, self.state.view == view)
                         .on_hover_text(shortcut_for(index))
                         .clicked()
                     {
@@ -1114,7 +1116,7 @@ impl LabTools {
                 };
                 for (title, views) in sections {
                     ui.add_space(theme::SP_MD);
-                    theme::caption(ui, title);
+                    widgets::caption(ui, title);
                     for &view in views {
                         let alerts = match view {
                             View::Culture => needs_passage,
@@ -1169,14 +1171,8 @@ impl LabTools {
                     .inner_margin(Margin::symmetric(14, 8)),
             )
             .show(ui, |ui| {
-                ui.label(RichText::new(err).size(theme::T_LABEL).color(p.bad));
-                ui.label(
-                    RichText::new(
-                        "Saving is off: nothing you do here will be kept. Fix the problem above, then restart LabTools.",
-                    )
-                    .size(theme::T_LABEL)
-                    .color(p.bad),
-                );
+                widgets::small(ui, err, p.bad);
+                widgets::small(ui, "Saving is off: nothing you do here will be kept. Fix the problem above, then restart LabTools.", p.bad);
             });
     }
 
@@ -1215,37 +1211,34 @@ impl LabTools {
     }
 
     fn modals(&mut self, ctx: &egui::Context) {
-        if self.state.load_example_confirm {
-            let mut open = true;
-            if theme::confirm(
+        if self.state.load_example_confirm
+            && let Some(confirmed) = widgets::confirm(
                 ctx,
                 "load-example",
-                &mut open,
                 "Load the example lab?",
                 "This replaces everything currently in this lab with the example data. Export a backup first if you want to keep it.",
                 "Load example lab",
-            ) {
+            )
+        {
+            if confirmed {
                 self.load_example();
             }
-            self.state.load_example_confirm = open;
+            self.state.load_example_confirm = false;
         }
         if let Some(backup) = self.state.restore_confirm.clone() {
-            let mut open = true;
             let name = backup.file_name().unwrap_or_default().to_string_lossy();
-            if theme::confirm(
+            if let Some(confirmed) = widgets::confirm(
                 ctx,
                 "restore-backup",
-                &mut open,
                 "Restore this backup?",
                 &format!(
                     "{name} replaces everything in this lab. The current lab is backed up first."
                 ),
                 "Restore",
             ) {
-                self.restore(&backup);
-                open = false;
-            }
-            if !open {
+                if confirmed {
+                    self.restore(&backup);
+                }
                 self.state.restore_confirm = None;
             }
         }
@@ -1261,8 +1254,8 @@ impl LabTools {
     }
 
     fn close_blocked_modal(&mut self, ctx: &egui::Context) {
-        let p = theme::palette_for(ctx.style_of(ctx.theme()).visuals.dark_mode);
         let modal = egui::Modal::new(egui::Id::unique("close-blocked")).show(ctx, |ui| {
+            let p = theme::palette(ui);
             ui.set_max_width(380.0);
             ui.label(
                 RichText::new("Your changes are not saved")
@@ -1271,17 +1264,17 @@ impl LabTools {
             );
             ui.add_space(4.0);
             let err = self.save.error.as_deref().unwrap_or_default();
-            ui.label(RichText::new(err).size(theme::T_LABEL).color(p.muted));
+            widgets::small(ui, err, p.muted);
             ui.add_space(14.0);
             ui.horizontal(|ui| {
-                if theme::primary_button(ui, "Try again").clicked() {
+                if widgets::primary_button(ui, "Try again").clicked() {
                     self.persist();
                     if !self.save.dirty {
                         self.close_blocked = false;
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 }
-                if theme::danger_button(ui, "Quit without saving").clicked() {
+                if widgets::danger_button(ui, "Quit without saving").clicked() {
                     self.quit_unsaved = true;
                     self.close_blocked = false;
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1435,8 +1428,8 @@ fn shortcut_for(index: usize) -> String {
 }
 
 fn shortcuts_modal(ctx: &egui::Context, open: &mut bool) {
-    let p = theme::palette_for(ctx.style_of(ctx.theme()).visuals.dark_mode);
     let modal = egui::Modal::new(egui::Id::unique("shortcuts-modal")).show(ctx, |ui| {
+        let p = theme::palette(ui);
         ui.set_max_width(430.0);
         ui.label(
             RichText::new("Keyboard shortcuts")
@@ -1464,7 +1457,7 @@ fn shortcuts_modal(ctx: &egui::Context, open: &mut bool) {
                     ("Close a dialog", "Esc"),
                 ];
                 for (label, keys) in rows {
-                    ui.label(RichText::new(label).size(theme::T_LABEL).color(p.text));
+                    widgets::small(ui, label, p.text);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
                             RichText::new(keys)
@@ -1487,25 +1480,15 @@ fn shortcuts_modal(ctx: &egui::Context, open: &mut bool) {
 }
 
 fn about_modal(ctx: &egui::Context, open: &mut bool) {
-    let p = theme::palette_for(ctx.style_of(ctx.theme()).visuals.dark_mode);
     let modal = egui::Modal::new(egui::Id::unique("about-modal")).show(ctx, |ui| {
+        let p = theme::palette(ui);
         ui.set_max_width(390.0);
         ui.label(RichText::new("LabTools").size(theme::T_TITLE).color(p.text));
-        ui.label(RichText::new(VERSION).size(theme::T_LABEL).color(p.muted));
+        widgets::small(ui, VERSION, p.muted);
         ui.add_space(10.0);
-        ui.label(
-            RichText::new(
-                "A local-first bench companion for molecular and cell biology labs. Notebook, protocols, cultures, reagents, freezer stocks and the calculations that come up every day — kept in one JSON file you own.",
-            )
-            .size(theme::T_LABEL)
-            .color(p.muted),
-        );
+        widgets::small(ui, "A local-first bench companion for molecular and cell biology labs. Notebook, protocols, cultures, reagents, freezer stocks and the calculations that come up every day — kept in one JSON file you own.", p.muted);
         ui.add_space(10.0);
-        ui.label(
-            RichText::new("Data stays on this computer. No account, no sync, no telemetry.")
-                .size(theme::T_LABEL)
-                .color(p.muted),
-        );
+        widgets::small(ui, "Data stays on this computer. No account, no sync, no telemetry.", p.muted);
         ui.add_space(14.0);
         if ui.button("Close").clicked() {
             *open = false;

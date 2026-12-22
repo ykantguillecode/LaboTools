@@ -1,5 +1,6 @@
 //! Plate maps: what is in each well, grouped by colour and exportable as a table.
 
+mod colours;
 mod editor;
 pub mod model;
 
@@ -10,6 +11,7 @@ use crate::app::{UiState, View};
 use crate::format::short_date;
 use crate::lab::Lab;
 use crate::theme::{self, SP_LG, SP_MD, SP_SM, SP_XS, T_TITLE};
+use crate::widgets;
 pub use editor::PlateUi;
 use editor::{HEADER, count, grid, inspector, legend};
 use model::{Plate, PlateFormat};
@@ -36,7 +38,7 @@ pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
         egui::Frame::NONE
             .inner_margin(Margin::same(SP_LG as i8))
             .show(ui, |ui| {
-                if theme::empty_state(
+                if widgets::empty_state(
                     ui,
                     "No plates yet",
                     "Lay out samples and conditions well by well, then copy the map as a table.",
@@ -68,10 +70,10 @@ pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
 
 fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     let mut new_clicked = false;
-    theme::list_panel(ui, "plate-list").show(ui, |ui| {
+    widgets::list_panel(ui, "plate-list").show(ui, |ui| {
         let p = theme::palette(ui);
-        new_clicked = theme::list_header(ui, "Plates", false);
-        theme::search(ui, &mut st.search, "Search plates, samples");
+        new_clicked = widgets::list_header(ui, "Plates", false);
+        widgets::search(ui, &mut st.search, "Search plates, samples");
         ui.add_space(SP_SM);
 
         let needle = st.search.trim().to_lowercase();
@@ -94,12 +96,12 @@ fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if plates.is_empty() && !lab.plates.is_empty() {
-                    theme::caption(ui, "No plate matches this search.");
+                    widgets::caption(ui, "No plate matches this search.");
                 }
                 for plate in plates {
                     let meta = format!("{} · {}", plate.format.label(), short_date(plate.date));
                     let used = plate.wells.len().to_string();
-                    if theme::list_item(
+                    if widgets::list_item(
                         ui,
                         ("plate", plate.id),
                         plate.display_name(),
@@ -217,7 +219,7 @@ fn properties(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty:
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.set_width(96.0);
-            theme::field(ui, "Format", |ui| {
+            widgets::field(ui, "Format", |ui| {
                 let mut chosen = plate.format;
                 egui::ComboBox::from_id_salt(("plate-format", plate.id))
                     .selected_text(plate.format.label())
@@ -244,14 +246,14 @@ fn properties(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty:
         });
         ui.vertical(|ui| {
             ui.set_width(180.0);
-            if theme::date_required(ui, ("plate-date", plate.id), "Date", &mut plate.date) {
+            if widgets::date_required(ui, ("plate-date", plate.id), "Date", &mut plate.date) {
                 *dirty = true;
             }
         });
         ui.vertical(|ui| {
             let width = ui.available_width().min(260.0);
             ui.set_width(width);
-            theme::field(ui, "Notebook entry", |ui| {
+            widgets::field(ui, "Notebook entry", |ui| {
                 let current = plate
                     .note_id
                     .and_then(|id| notes.iter().find(|n| n.0 == id))
@@ -287,52 +289,51 @@ fn map(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty: &mut b
     grid(ui, plate, st, dirty);
     legend(ui, plate, &mut st.plate);
     ui.add_space(SP_MD);
-    if theme::multiline(ui, "Plate notes", &mut plate.notes, 2) {
+    if widgets::multiline(ui, "Plate notes", &mut plate.notes, 2) {
         *dirty = true;
     }
 }
 
 fn confirmations(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
-    if let Some(id) = st.confirm_plate {
-        let mut open = true;
-        if theme::confirm(
+    if let Some(id) = st.confirm_plate
+        && let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "delete-plate",
-            &mut open,
             "Delete this plate?",
             "The plate map and its notes will be removed. This cannot be undone.",
             "Delete plate",
-        ) {
+        )
+    {
+        if confirmed {
             lab.plates.retain(|p| p.id != id);
             st.selected_plate = None;
             *dirty = true;
         }
-        if !open {
-            st.confirm_plate = None;
-        }
+        st.confirm_plate = None;
     }
     if st.plate.confirm_clear {
-        let mut open = true;
         let wells = st.plate.selected.len();
-        if theme::confirm(
+        if let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "clear-wells",
-            &mut open,
             "Clear these wells?",
             &format!(
                 "The labels in {} will be removed. This cannot be undone.",
                 count(wells, "selected well")
             ),
             "Clear wells",
-        ) && let Some(plate) = lab
-            .plates
-            .iter_mut()
-            .find(|p| Some(p.id) == st.selected_plate)
-        {
-            plate.clear(&st.plate.selected);
-            st.plate.refill();
-            *dirty = true;
+        ) {
+            if confirmed
+                && let Some(plate) = lab
+                    .plates
+                    .iter_mut()
+                    .find(|p| Some(p.id) == st.selected_plate)
+            {
+                plate.clear(&st.plate.selected);
+                st.plate.refill();
+                *dirty = true;
+            }
+            st.plate.confirm_clear = false;
         }
-        st.plate.confirm_clear = open;
     }
 }

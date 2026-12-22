@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::format::today;
 use crate::lab::Id;
 
-/// How many well group colours the theme defines.
+/// How many well group colours `colours` defines.
 pub const WELL_COLOURS: u8 = 8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

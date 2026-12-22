@@ -2,14 +2,13 @@
 
 pub mod model;
 
-use egui::RichText;
-
 use crate::actions;
 use crate::app::UiState;
 use crate::format::short_date;
 use crate::lab::Lab;
 use crate::notebook::model::{Note, NoteStatus};
-use crate::theme::{self, SP_SM, T_LABEL, Tone};
+use crate::theme::{self, SP_SM, Tone};
+use crate::widgets;
 
 fn status_tone(status: NoteStatus) -> Tone {
     match status {
@@ -41,9 +40,9 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     let mut new_clicked = false;
     let mut row_delete = None;
 
-    theme::list_panel(ui, "notebook-list").show(ui, |ui| {
-            new_clicked = theme::list_header(ui, "Notebook", true);
-            theme::search(ui, &mut search, "Search entries, tags, experiments");
+    widgets::list_panel(ui, "notebook-list").show(ui, |ui| {
+            new_clicked = widgets::list_header(ui, "Notebook", true);
+            widgets::search(ui, &mut search, "Search entries, tags, experiments");
             ui.add_space(SP_SM);
 
             let current = filter.map(NoteStatus::label).unwrap_or("All statuses");
@@ -80,13 +79,13 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                 .collect();
             notes.sort_by(|a, b| b.date.cmp(&a.date).then(b.created.cmp(&a.created)));
 
-            theme::caption(ui, &format!("{} of {} entries", notes.len(), lab.notebook.len()));
+            widgets::caption(ui, &format!("{} of {} entries", notes.len(), lab.notebook.len()));
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if notes.is_empty() {
                         if lab.notebook.is_empty() {
-                            if theme::empty_state(
+                            if widgets::empty_state(
                                 ui,
                                 "No entries yet",
                                 "Write down what you did, what you used, and what happened. Entries save as you type.",
@@ -95,7 +94,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                                 new_clicked = true;
                             }
                         } else {
-                            theme::caption(ui, "No entries match this filter.");
+                            widgets::caption(ui, "No entries match this filter.");
                             if ui.button("Clear filters").clicked() {
                                 search.clear();
                                 filter = None;
@@ -111,7 +110,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                         } else {
                             format!("{} · {}", short_date(note.date), note.tags)
                         };
-                        let response = theme::list_item(
+                        let response = widgets::list_item(
                             ui,
                             ("note", note.id),
                             note.display_title(),
@@ -154,8 +153,8 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     }
 
     if st.selected_note.is_none() {
-        theme::detail(ui, |ui| {
-            if theme::empty_state(
+        widgets::detail(ui, |ui| {
+            if widgets::empty_state(
                 ui,
                 "No entry selected",
                 "Choose an entry from the list, or start a new one.",
@@ -186,55 +185,54 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     let focus = st.focus_title == Some(id);
     let mut delete_requested = false;
 
-    theme::detail(ui, |ui| {
+    widgets::detail(ui, |ui| {
         let Some(note) = lab.notebook.iter_mut().find(|n| n.id == id) else {
             return;
         };
 
-        *dirty |= theme::record_header(ui, &mut note.title, "Entry title", focus, |ui| {
-            delete_requested = theme::more_menu(ui, "Delete entry");
+        *dirty |= widgets::record_header(ui, &mut note.title, "Entry title", focus, |ui| {
+            delete_requested = widgets::more_menu(ui, "Delete entry");
         });
-        theme::caption(
+        widgets::caption(
             ui,
             &format!("Created {}", note.created.format("%d %b %Y, %H:%M")),
         );
         ui.add_space(SP_SM);
 
-        theme::pair(ui, |cols| {
-            let last = cols.len() - 1;
-            *dirty |= theme::combo(
-                &mut cols[0],
-                "Status",
-                ("note-status", note.id),
-                &mut note.status,
-                &NoteStatus::ALL.map(|s| (s, s.label())),
-            );
-            *dirty |= theme::date_required(
-                &mut cols[last],
-                ("note-date", note.id),
-                "Date",
-                &mut note.date,
-            );
-        });
-        theme::pair(ui, |cols| {
-            let last = cols.len() - 1;
-            *dirty |= theme::text(&mut cols[0], "Experiment", &mut note.experiment);
-            let options: Vec<(Option<u64>, &str)> = std::iter::once((None, "None"))
-                .chain(protocols.iter().map(|(id, name)| (*id, name.as_str())))
-                .collect();
-            *dirty |= theme::combo(
-                &mut cols[last],
-                "Protocol",
-                ("note-protocol", note.id),
-                &mut note.protocol_id,
-                &options,
-            );
-        });
-        *dirty |= theme::text(ui, "Tags, comma separated", &mut note.tags);
+        *dirty |= widgets::pair(
+            ui,
+            |ui| {
+                widgets::combo(
+                    ui,
+                    "Status",
+                    ("note-status", note.id),
+                    &mut note.status,
+                    &NoteStatus::ALL.map(|s| (s, s.label())),
+                )
+            },
+            |ui| widgets::date_required(ui, ("note-date", note.id), "Date", &mut note.date),
+        );
+        let options: Vec<(Option<u64>, &str)> = std::iter::once((None, "None"))
+            .chain(protocols.iter().map(|(id, name)| (*id, name.as_str())))
+            .collect();
+        *dirty |= widgets::pair(
+            ui,
+            |ui| widgets::text(ui, "Experiment", &mut note.experiment),
+            |ui| {
+                widgets::combo(
+                    ui,
+                    "Protocol",
+                    ("note-protocol", note.id),
+                    &mut note.protocol_id,
+                    &options,
+                )
+            },
+        );
+        *dirty |= widgets::text(ui, "Tags, comma separated", &mut note.tags);
 
         if !plates.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                theme::caption(ui, "Plates:");
+                widgets::caption(ui, "Plates:");
                 for (plate, name) in &plates {
                     if ui.link(name).clicked() {
                         open_plate = Some(*plate);
@@ -244,11 +242,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             ui.add_space(SP_SM);
         }
 
-        ui.label(
-            RichText::new("Notes")
-                .size(T_LABEL)
-                .color(theme::palette(ui).muted),
-        );
+        widgets::small(ui, "Notes", theme::palette(ui).muted);
         *dirty |= ui
             .add(
                 egui::TextEdit::multiline(&mut note.body)
@@ -270,16 +264,16 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         st.confirm_note = Some(id);
     }
 
-    if let Some(delete_id) = st.confirm_note {
-        let mut open = true;
-        if theme::confirm(
+    if let Some(delete_id) = st.confirm_note
+        && let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "delete-note",
-            &mut open,
             "Delete this entry?",
             "The entry and its text will be removed. This cannot be undone.",
             "Delete entry",
-        ) {
+        )
+    {
+        if confirmed {
             lab.delete_note(delete_id);
             if st.selected_note == Some(delete_id) {
                 st.selected_note = lab
@@ -288,10 +282,8 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                     .max_by_key(|n| (n.date, n.created))
                     .map(|n| n.id);
             }
-            st.confirm_note = None;
             *dirty = true;
-        } else if !open {
-            st.confirm_note = None;
         }
+        st.confirm_note = None;
     }
 }

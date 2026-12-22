@@ -10,7 +10,8 @@ use egui::Ui;
 use crate::actions;
 use crate::app::{CultureTab, UiState};
 use crate::lab::Lab;
-use crate::theme::{self, SP_SM};
+use crate::theme::SP_SM;
+use crate::widgets;
 use frozen::{batch, batch_rows, thaw_modal};
 use growing::{culture, culture_rows, passage_modal};
 
@@ -55,9 +56,9 @@ pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
 
 fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     let mut new_clicked = false;
-    theme::list_panel(ui, "culture-list").show(ui, |ui| {
-        new_clicked = theme::list_header(ui, "Cell culture", false);
-        theme::tabs(
+    widgets::list_panel(ui, "culture-list").show(ui, |ui| {
+        new_clicked = widgets::list_header(ui, "Cell culture", false);
+        widgets::tabs(
             ui,
             &mut st.culture_tab,
             &[
@@ -66,7 +67,7 @@ fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
             ],
         );
         ui.add_space(SP_SM);
-        theme::search(
+        widgets::search(
             ui,
             &mut st.search,
             match st.culture_tab {
@@ -98,59 +99,54 @@ fn dialogs(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     if let Some(draft) = st.thaw.clone() {
         thaw_modal(ui, lab, st, dirty, draft);
     }
-    if let Some(culture_id) = st.confirm_culture {
-        let mut open = true;
-        if theme::confirm(
+    if let Some(culture_id) = st.confirm_culture
+        && let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "delete-culture",
-            &mut open,
             "Remove this cell line?",
             "Its passage history and frozen vials stay, but the culture record is removed.",
             "Remove line",
-        ) {
+        )
+    {
+        if confirmed {
             lab.delete_culture(culture_id);
             st.selected_culture = None;
             *dirty = true;
         }
-        if !open {
-            st.confirm_culture = None;
-        }
+        st.confirm_culture = None;
     }
-    if let Some((batch_id, index)) = st.confirm_thaw {
-        let mut open = true;
-        if theme::confirm(
+    if let Some((batch_id, index)) = st.confirm_thaw
+        && let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "remove-thaw",
-            &mut open,
             "Remove this thaw?",
             "Its date, viability and note are deleted and the vials count as frozen again.",
             "Remove",
-        ) && let Some(batch) = lab.freezes.iter_mut().find(|b| b.id == batch_id)
+        )
+    {
+        if confirmed
+            && let Some(batch) = lab.freezes.iter_mut().find(|b| b.id == batch_id)
             && index < batch.thaws.len()
         {
             batch.thaws.remove(index);
             *dirty = true;
         }
-        if !open {
-            st.confirm_thaw = None;
-        }
+        st.confirm_thaw = None;
     }
-    if let Some(batch_id) = st.confirm_freeze {
-        let mut open = true;
-        if theme::confirm(
+    if let Some(batch_id) = st.confirm_freeze
+        && let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "delete-freeze",
-            &mut open,
             "Delete this batch?",
             "Its vial count and thaw history will be removed. This cannot be undone.",
             "Delete batch",
-        ) {
+        )
+    {
+        if confirmed {
             lab.freezes.retain(|b| b.id != batch_id);
             st.selected_freeze = None;
             *dirty = true;
         }
-        if !open {
-            st.confirm_freeze = None;
-        }
+        st.confirm_freeze = None;
     }
 }

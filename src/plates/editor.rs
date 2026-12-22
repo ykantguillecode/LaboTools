@@ -7,9 +7,11 @@ use egui::{
     StrokeKind, Ui, pos2, vec2,
 };
 
+use super::colours;
 use super::model::{Plate, Pos, WELL_COLOURS, Well, WellEdit, rectangle, row_name, well_name};
 use crate::app::UiState;
 use crate::theme::{self, SP_MD, SP_SM, SP_XS, T_BODY, T_LABEL};
+use crate::widgets;
 
 pub(super) const HEADER: f32 = 24.0;
 /// Below this a well cannot hold readable text.
@@ -307,7 +309,7 @@ pub(super) fn grid(ui: &mut Ui, plate: &mut Plate, st: &mut UiState, dirty: &mut
         let painter = ui.painter();
         match well {
             Some(well) => {
-                painter.circle_filled(centre, radius, theme::well_colour(dark, well.colour));
+                painter.circle_filled(centre, radius, colours::fill(dark, well.colour));
                 if cell >= LABEL_FROM {
                     let text = match well.replicate {
                         Some(n) => n.to_string(),
@@ -442,7 +444,7 @@ pub(super) fn inspector(ui: &mut Ui, plate: &mut Plate, st: &mut UiState, dirty:
             .color(p.text),
     );
     if n == 0 {
-        theme::caption(ui, "Click or drag over wells to label them.");
+        widgets::caption(ui, "Click or drag over wells to label them.");
     }
     ui.add_space(SP_XS);
 
@@ -465,11 +467,7 @@ pub(super) fn inspector(ui: &mut Ui, plate: &mut Plate, st: &mut UiState, dirty:
                 !number,
             ),
         ] {
-            let caption = ui.label(
-                RichText::new(label)
-                    .size(T_LABEL)
-                    .color(theme::palette(ui).muted),
-            );
+            let caption = widgets::small(ui, label, theme::palette(ui).muted);
             let response = ui
                 .add_enabled(
                     enabled,
@@ -488,18 +486,18 @@ pub(super) fn inspector(ui: &mut Ui, plate: &mut Plate, st: &mut UiState, dirty:
         ui.checkbox(&mut draft.number, "Number replicates 1 to n");
         ui.add_space(SP_SM);
 
-        ui.label(RichText::new("Colour").size(T_LABEL).color(p.muted));
+        widgets::small(ui, "Colour", p.muted);
         swatches(ui, &mut draft.colour);
     });
     ui.add_space(SP_MD);
 
     let edit = state.edit();
     if let Err(problem) = &edit {
-        ui.label(RichText::new(*problem).size(T_LABEL).color(p.bad));
+        widgets::small(ui, *problem, p.bad);
     }
     let edit = edit.ok().flatten();
     let apply = ui.add_enabled_ui(edit.is_some(), |ui| {
-        theme::primary_button(ui, &format!("Apply to {}", count(n, "well")))
+        widgets::primary_button(ui, &format!("Apply to {}", count(n, "well")))
     });
     if let Some(edit) = edit
         && (submit || apply.inner.clicked())
@@ -514,11 +512,7 @@ pub(super) fn inspector(ui: &mut Ui, plate: &mut Plate, st: &mut UiState, dirty:
     }
 
     if state.carried && state.pending() {
-        ui.label(
-            RichText::new("Typed labels are not applied yet.")
-                .size(T_LABEL)
-                .color(p.warn),
-        );
+        widgets::small(ui, "Typed labels are not applied yet.", p.warn);
         if ui.button("Discard").clicked() {
             state.refill();
         }
@@ -543,14 +537,14 @@ fn swatches(ui: &mut Ui, chosen: &mut Option<u8>) {
             *chosen = None;
         }
         for index in 0..WELL_COLOURS {
-            let name = theme::WELL_COLOUR_NAMES[usize::from(index)];
+            let name = colours::name(index);
             let selected = *chosen == Some(index);
             let (rect, response) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
             response.widget_info(|| {
                 egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, name)
             });
             ui.painter()
-                .circle_filled(rect.center(), 9.0, theme::well_colour(dark, index));
+                .circle_filled(rect.center(), 9.0, colours::fill(dark, index));
             let ring = if selected {
                 Stroke::new(2.0, p.text)
             } else if response.has_focus() || response.hovered() {
@@ -573,7 +567,7 @@ pub(super) fn legend(ui: &mut Ui, plate: &Plate, state: &mut PlateUi) {
     }
     let p = theme::palette(ui);
     let dark = ui.visuals().dark_mode;
-    theme::section(ui, "Legend");
+    widgets::section(ui, "Legend");
     ui.spacing_mut().item_spacing.y = 0.0;
     for group in groups {
         let parts: Vec<&str> = [group.sample, group.condition]
@@ -594,9 +588,9 @@ pub(super) fn legend(ui: &mut Ui, plate: &Plate, state: &mut PlateUi) {
         }
         let dot = rect.left_center() + vec2(SP_SM + 2.0, 0.0);
         ui.painter()
-            .circle_filled(dot, 7.0, theme::well_colour(dark, group.colour));
+            .circle_filled(dot, 7.0, colours::fill(dark, group.colour));
         let font = FontId::proportional(T_BODY);
-        let shown = theme::elide(ui, &text, &font, width - 32.0);
+        let shown = widgets::elide(ui, &text, &font, width - 32.0);
         ui.painter().text(
             rect.left_center() + vec2(28.0, 0.0),
             Align2::LEFT_CENTER,

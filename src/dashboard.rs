@@ -1,7 +1,7 @@
 //! Overview: what the bench needs today.
 
 use chrono::Local;
-use egui::{RichText, Ui};
+use egui::Ui;
 
 use crate::actions;
 use crate::app::{CultureTab, UiState, View};
@@ -11,7 +11,8 @@ use crate::format::{
 };
 use crate::lab::Lab;
 use crate::notebook::model::NoteStatus;
-use crate::theme::{self, SP_SM, SP_XL, T_LABEL, Tone};
+use crate::theme::{self, SP_SM, SP_XL, Tone};
+use crate::widgets;
 
 #[derive(Clone, Copy)]
 enum Target {
@@ -144,11 +145,11 @@ fn open(st: &mut UiState, target: Target) {
 }
 
 pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
-    theme::page(ui, 1120.0, |ui| {
+    widgets::page(ui, 1120.0, |ui| {
         let alerts = collect_alerts(lab);
         let subtitle = format!("{} · {}", weekday_name(today()), format_date(today()));
-        theme::page_header(ui, "Overview", &subtitle, |ui| {
-            if theme::primary_button(ui, "New entry").clicked() {
+        widgets::page_header(ui, "Overview", &subtitle, |ui| {
+            if widgets::primary_button(ui, "New entry").clicked() {
                 actions::new_note(lab, st);
                 *dirty = true;
             }
@@ -178,9 +179,9 @@ pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
 }
 
 fn attention(ui: &mut Ui, alerts: &[Alert], st: &mut UiState) {
-    theme::section(ui, "Needs attention");
+    widgets::section(ui, "Needs attention");
     if alerts.is_empty() {
-        theme::caption(
+        widgets::caption(
             ui,
             "Nothing: no line is above 85% confluency, and no reagent expires in the next 30 days.",
         );
@@ -188,7 +189,7 @@ fn attention(ui: &mut Ui, alerts: &[Alert], st: &mut UiState) {
     let p = theme::palette(ui);
     for (index, alert) in alerts.iter().take(7).enumerate() {
         let color = theme::tone_fg(&p, alert.tone);
-        if theme::list_item(
+        if widgets::list_item(
             ui,
             ("alert", index),
             &alert.title,
@@ -202,12 +203,12 @@ fn attention(ui: &mut Ui, alerts: &[Alert], st: &mut UiState) {
         }
     }
     if alerts.len() > 7 {
-        theme::caption(ui, &format!("{} more not shown", alerts.len() - 7));
+        widgets::caption(ui, &format!("{} more not shown", alerts.len() - 7));
     }
 }
 
 fn bench(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
-    theme::section(ui, "On the bench");
+    widgets::section(ui, "On the bench");
     let p = theme::palette(ui);
     let now = Local::now();
     let mut any = false;
@@ -227,7 +228,7 @@ fn bench(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
                 p.text,
             )
         };
-        if theme::list_item(
+        if widgets::list_item(
             ui,
             ("bench-timer", timer.id),
             timer.display_label(),
@@ -249,7 +250,7 @@ fn bench(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
             run.step + 1,
             protocol.steps.len().max(1)
         );
-        if theme::list_item(
+        if widgets::list_item(
             ui,
             ("bench-protocol", protocol.id),
             protocol.display_name(),
@@ -264,20 +265,20 @@ fn bench(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
     }
 
     if !any {
-        theme::caption(ui, "No timer or protocol run is active.");
+        widgets::caption(ui, "No timer or protocol run is active.");
     }
 }
 
 fn recent(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
-    theme::section(ui, "Recent entries");
+    widgets::section(ui, "Recent entries");
     let mut notes: Vec<_> = lab.notebook.iter().collect();
     notes.sort_by(|a, b| b.date.cmp(&a.date).then(b.created.cmp(&a.created)));
     if notes.is_empty() {
-        theme::caption(ui, "Nothing written yet. Start with what you did today.");
+        widgets::caption(ui, "Nothing written yet. Start with what you did today.");
     }
     for note in notes.into_iter().take(4) {
         let meta = format!("{} · {}", short_date(note.date), note.status.label());
-        if theme::list_item(
+        if widgets::list_item(
             ui,
             ("recent", note.id),
             note.display_title(),
@@ -300,11 +301,7 @@ fn offer(ui: &mut Ui, title: &str, body: &str, button: &str) -> bool {
             clicked = ui.button(button).clicked();
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.label(title);
-                ui.label(
-                    RichText::new(body)
-                        .size(T_LABEL)
-                        .color(theme::palette(ui).muted),
-                );
+                widgets::small(ui, body, theme::palette(ui).muted);
             });
         });
     });
@@ -313,7 +310,7 @@ fn offer(ui: &mut Ui, title: &str, body: &str, button: &str) -> bool {
 }
 
 fn gaps(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
-    theme::section(ui, "Fill in the rest of the bench");
+    widgets::section(ui, "Fill in the rest of the bench");
     if lab.cultures.is_empty()
         && offer(
             ui,
@@ -351,7 +348,7 @@ fn gaps(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
 
 fn onboarding(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     ui.set_max_width(ui.available_width().min(theme::FORM_WIDTH));
-    theme::section(ui, "Set up the bench");
+    widgets::section(ui, "Set up the bench");
     ui.label("LabTools keeps the daily record, the procedures and the stock that supports them. Start with whichever is most useful today.");
     ui.add_space(SP_XL);
 
@@ -385,7 +382,7 @@ fn onboarding(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
 
     ui.add_space(SP_XL);
     ui.horizontal_wrapped(|ui| {
-        theme::caption(ui, "Want to see a populated lab first?");
+        widgets::caption(ui, "Want to see a populated lab first?");
         if ui.button("Load example lab").clicked() {
             st.load_example_confirm = true;
         }

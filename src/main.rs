@@ -15,6 +15,7 @@ mod stocks;
 mod storage;
 mod theme;
 mod timers;
+mod widgets;
 
 use std::path::PathBuf;
 

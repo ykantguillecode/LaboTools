@@ -8,18 +8,19 @@ use egui::RichText;
 use crate::actions;
 use crate::app::UiState;
 use crate::format::format_duration;
-use crate::theme::{self, SP_MD, SP_SM, T_LABEL, T_READOUT};
+use crate::theme::{self, SP_MD, SP_SM, T_READOUT};
 use crate::timers::model::BenchTimer;
+use crate::widgets;
 
 pub fn show(ui: &mut egui::Ui, lab: &mut crate::lab::Lab, st: &mut UiState, dirty: &mut bool) {
     let mut start_request = false;
     let mut remove_request = None;
     let now = Local::now();
 
-    theme::page(ui, 1000.0, |ui| {
+    widgets::page(ui, 1000.0, |ui| {
         let p = theme::palette(ui);
 
-        theme::page_header(
+        widgets::page_header(
             ui,
             "Timers",
             "Bench timers keep counting while you work elsewhere in the app.",
@@ -28,7 +29,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut crate::lab::Lab, st: &mut UiState, dirt
                 let clicked = if st.timer_form {
                     ui.button("New timer").clicked()
                 } else {
-                    theme::primary_button(ui, "New timer").clicked()
+                    widgets::primary_button(ui, "New timer").clicked()
                 };
                 if clicked {
                     st.timer_form = !st.timer_form;
@@ -58,7 +59,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut crate::lab::Lab, st: &mut UiState, dirt
         }
 
         if st.timer_form {
-            theme::text(ui, "Label", &mut st.timer_label);
+            widgets::text(ui, "Label", &mut st.timer_label);
             ui.horizontal_wrapped(|ui| {
                 ui.add(
                     egui::DragValue::new(&mut st.timer_minutes)
@@ -70,7 +71,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut crate::lab::Lab, st: &mut UiState, dirt
                         .range(0..=59)
                         .suffix(" s"),
                 );
-                theme::caption(ui, "Presets");
+                widgets::caption(ui, "Presets");
                 for minutes in [1u32, 5, 10, 15, 30] {
                     if ui.button(format!("{minutes} min")).clicked() {
                         st.timer_minutes = minutes;
@@ -80,7 +81,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut crate::lab::Lab, st: &mut UiState, dirt
             });
             ui.horizontal(|ui| {
                 let secs = st.timer_minutes * 60 + st.timer_seconds;
-                let button = theme::primary(ui, "Start timer");
+                let button = widgets::primary(ui, "Start timer");
                 if ui
                     .add_enabled(secs > 0, button)
                     .on_disabled_hover_text("Set a duration above zero")
@@ -92,7 +93,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut crate::lab::Lab, st: &mut UiState, dirt
                     st.timer_form = false;
                 }
             });
-            theme::caption(
+            widgets::caption(
                 ui,
                 "No sound: the timer shows in the sidebar count and Overview.",
             );
@@ -100,7 +101,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut crate::lab::Lab, st: &mut UiState, dirt
         }
 
         if lab.timers.is_empty() {
-            theme::caption(
+            widgets::caption(
                 ui,
                 "No timers yet. Incubations, spins, blocking steps: set one and keep working.",
             );
@@ -147,22 +148,20 @@ pub fn show(ui: &mut egui::Ui, lab: &mut crate::lab::Lab, st: &mut UiState, dirt
     if let Some(timer_id) = remove_request {
         st.confirm_timer = Some(timer_id);
     }
-    if let Some(timer_id) = st.confirm_timer {
-        let mut open = true;
-        if theme::confirm(
+    if let Some(timer_id) = st.confirm_timer
+        && let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "delete-timer",
-            &mut open,
             "Remove this timer?",
             "The countdown is discarded. This does not affect experiments.",
             "Remove timer",
-        ) {
+        )
+    {
+        if confirmed {
             lab.timers.retain(|t| t.id != timer_id);
-            st.confirm_timer = None;
             *dirty = true;
-        } else if !open {
-            st.confirm_timer = None;
         }
+        st.confirm_timer = None;
     }
 
     if lab.timers.iter().any(BenchTimer::is_running) {
@@ -207,7 +206,7 @@ fn timer_card(
     let duration = timer.duration_secs.max(1) as f64;
     let fraction = (1.0 - remaining as f64 / duration).clamp(0.0, 1.0);
 
-    theme::card(ui, |ui| {
+    widgets::card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             let response = ui.add(
@@ -229,7 +228,7 @@ fn timer_card(
                 } else {
                     ("Paused", p.muted)
                 };
-                ui.label(RichText::new(text).size(T_LABEL).color(color));
+                widgets::small(ui, text, color);
             });
         });
         ui.horizontal(|ui| {
@@ -247,13 +246,10 @@ fn timer_card(
             );
             clock.context_menu(|ui| timer_menu(ui, timer, dirty, remove_request));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "of {}",
-                        format_duration(timer.duration_secs as i64)
-                    ))
-                    .size(T_LABEL)
-                    .color(p.muted),
+                widgets::small(
+                    ui,
+                    format!("of {}", format_duration(timer.duration_secs as i64)),
+                    p.muted,
                 );
             });
         });

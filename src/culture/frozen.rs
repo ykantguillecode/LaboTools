@@ -9,6 +9,7 @@ use crate::app::{CultureTab, UiState};
 use crate::format::today;
 use crate::lab::Lab;
 use crate::theme::{self, SP_LG, SP_SM, SP_XS, T_SECTION, Tone};
+use crate::widgets;
 
 fn line_name(batch: &FreezeBatch) -> &str {
     if batch.line.trim().is_empty() {
@@ -36,7 +37,7 @@ pub(super) fn batch_rows(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
     batches.sort_by_key(|b| std::cmp::Reverse((b.frozen, b.id)));
 
     if batches.is_empty() {
-        theme::caption(
+        widgets::caption(
             ui,
             if lab.freezes.is_empty() {
                 "No vials logged yet."
@@ -53,7 +54,7 @@ pub(super) fn batch_rows(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
         } else {
             Tone::Neutral
         };
-        if theme::list_item(
+        if widgets::list_item(
             ui,
             ("freeze", batch.id),
             line_name(batch),
@@ -73,8 +74,8 @@ pub(super) fn batch(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bo
         .selected_freeze
         .and_then(|id| lab.freezes.iter().position(|b| b.id == id))
     else {
-        theme::detail(ui, |ui| {
-            if theme::empty_state(
+        widgets::detail(ui, |ui| {
+            if widgets::empty_state(
                 ui,
                 "No frozen vials yet",
                 "Log each batch you freeze, then record every vial you thaw.",
@@ -91,7 +92,7 @@ pub(super) fn batch(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bo
         .culture_id
         .and_then(|id| lab.cultures.iter().find(|c| c.id == id))
         .map(|c| (c.id, c.display_name().to_owned()));
-    theme::detail(ui, |ui| {
+    widgets::detail(ui, |ui| {
         let batch = &mut lab.freezes[index];
         let focus = st.focus_title == Some(batch.id);
         if focus {
@@ -99,11 +100,11 @@ pub(super) fn batch(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bo
         }
 
         let mut line = std::mem::take(&mut batch.line);
-        *dirty |= theme::record_header(ui, &mut line, "Cell line", focus, |ui| {
-            if theme::more_menu(ui, "Delete batch") {
+        *dirty |= widgets::record_header(ui, &mut line, "Cell line", focus, |ui| {
+            if widgets::more_menu(ui, "Delete batch") {
                 st.confirm_freeze = Some(batch.id);
             }
-            let thaw = theme::primary(ui, "Thaw");
+            let thaw = widgets::primary(ui, "Thaw");
             if ui
                 .add_enabled(batch.remaining() > 0, thaw)
                 .on_disabled_hover_text("No vials left")
@@ -120,7 +121,7 @@ pub(super) fn batch(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bo
         });
         batch.line = line;
 
-        theme::meta(
+        widgets::meta(
             ui,
             &[(
                 left_of(batch),
@@ -139,44 +140,58 @@ pub(super) fn batch(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bo
             st.search.clear();
         }
 
-        theme::section(ui, "Batch");
-        theme::pair(ui, |cols| {
-            let last = cols.len() - 1;
-            theme::field(&mut cols[0], "Passage", |ui| {
-                *dirty |= ui.add(egui::DragValue::new(&mut batch.passage)).changed();
-            });
-            *dirty |= theme::date_required(
-                &mut cols[last],
-                ("freeze-date", batch.id),
-                "Frozen on",
-                &mut batch.frozen,
-            );
-        });
-        theme::pair(ui, |cols| {
-            let last = cols.len() - 1;
-            theme::field(&mut cols[0], "Vials frozen", |ui| {
-                let mut vials = batch.vials;
-                let range = batch.thawed()..=u32::MAX;
-                if ui
-                    .add(egui::DragValue::new(&mut vials).range(range).speed(0.1))
-                    .changed()
-                {
-                    batch.set_vials(vials);
-                    *dirty = true;
-                }
-            });
-            *dirty |= theme::text(&mut cols[last], "Location", &mut batch.location);
-        });
-        *dirty |= theme::percent_input(
+        widgets::section(ui, "Batch");
+        *dirty |= widgets::pair(
+            ui,
+            |ui| {
+                let mut changed = false;
+                widgets::field(ui, "Passage", |ui| {
+                    changed = ui.add(egui::DragValue::new(&mut batch.passage)).changed();
+                });
+                changed
+            },
+            |ui| {
+                widgets::date_required(
+                    ui,
+                    ("freeze-date", batch.id),
+                    "Frozen on",
+                    &mut batch.frozen,
+                )
+            },
+        );
+        let (total, thawed) = (batch.vials, batch.thawed());
+        let mut edited = None;
+        *dirty |= widgets::pair(
+            ui,
+            |ui| {
+                widgets::field(ui, "Vials frozen", |ui| {
+                    let mut vials = total;
+                    let range = thawed..=u32::MAX;
+                    if ui
+                        .add(egui::DragValue::new(&mut vials).range(range).speed(0.1))
+                        .changed()
+                    {
+                        edited = Some(vials);
+                    }
+                });
+                false
+            },
+            |ui| widgets::text(ui, "Location", &mut batch.location),
+        );
+        if let Some(vials) = edited {
+            batch.set_vials(vials);
+            *dirty = true;
+        }
+        *dirty |= widgets::percent_input(
             ui,
             ("freeze-viability", batch.id),
             "Viability at freezing, %",
             &mut batch.viability,
         );
 
-        theme::section(ui, "Thaws");
+        widgets::section(ui, "Thaws");
         if batch.thaws.is_empty() {
-            theme::caption(ui, "No vial has been thawed from this batch.");
+            widgets::caption(ui, "No vial has been thawed from this batch.");
         }
         for (i, thaw) in batch.thaws.iter().enumerate() {
             ui.horizontal_wrapped(|ui| {
@@ -191,15 +206,15 @@ pub(super) fn batch(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bo
                     ui.label(format!("{v}% viable"));
                 }
                 if !thaw.note.is_empty() {
-                    theme::caption(ui, &thaw.note);
+                    widgets::caption(ui, &thaw.note);
                 }
                 if ui.button("Remove thaw").clicked() {
                     st.confirm_thaw = Some((batch.id, i));
                 }
             });
         }
-        theme::section(ui, "Notes");
-        *dirty |= theme::multiline(ui, "Freezing medium, observations", &mut batch.notes, 4);
+        widgets::section(ui, "Notes");
+        *dirty |= widgets::multiline(ui, "Freezing medium, observations", &mut batch.notes, 4);
     });
 }
 
@@ -219,28 +234,31 @@ pub(super) fn thaw_modal(
     let modal = egui::Modal::new(egui::Id::unique("thaw-modal")).show(ui.ctx(), |ui| {
         ui.set_width(320.0);
         ui.label(RichText::new("Thaw vials").font(theme::display(T_SECTION)));
-        theme::caption(ui, &format!("{}: {}", line_name(batch), left_of(batch)));
+        widgets::caption(ui, &format!("{}: {}", line_name(batch), left_of(batch)));
         ui.add_space(SP_SM);
         let salt = ("thaw-date", batch.id, batch.thaws.len());
-        theme::date_required(ui, salt, "Date", &mut draft.date);
-        let dated = theme::date_is_valid(ui, salt);
-        theme::field(ui, "Vials", |ui| {
+        let mut date = Some(draft.date);
+        let dated = widgets::date_input_state(ui, salt, "Date", &mut date).valid;
+        if let Some(date) = date {
+            draft.date = date;
+        }
+        widgets::field(ui, "Vials", |ui| {
             ui.add(
                 egui::DragValue::new(&mut draft.vials)
                     .range(1..=batch.remaining())
                     .speed(0.1),
             );
         });
-        theme::percent_input(
+        widgets::percent_input(
             ui,
             ("thaw-viability", batch.id, batch.thaws.len()),
             "Viability, %",
             &mut draft.viability,
         );
-        theme::text(ui, "Note", &mut draft.note);
+        widgets::text(ui, "Note", &mut draft.note);
         ui.add_space(SP_XS);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let record = theme::primary(ui, "Record thaw");
+            let record = widgets::primary(ui, "Record thaw");
             confirmed = ui.add_enabled(dated, record).clicked();
             cancelled = ui.button("Cancel").clicked();
         });

@@ -7,28 +7,29 @@ use egui::RichText;
 use crate::app::UiState;
 use crate::lab::{Lab, ThemeChoice};
 use crate::storage;
-use crate::theme::{self, SP_SM, T_LABEL};
+use crate::theme::{SP_SM, T_LABEL};
+use crate::widgets;
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool, path: &Path) {
-    theme::page(ui, 560.0, |ui| {
+    widgets::page(ui, 560.0, |ui| {
         ui.set_max_width(ui.available_width().min(560.0));
-        theme::page_header(
+        widgets::page_header(
             ui,
             "Settings",
             "Lab identity, appearance and where the data lives.",
             |_ui| {},
         );
 
-        theme::section(ui, "Lab");
-        *dirty |= theme::text(ui, "Name, shown in the title bar", &mut lab.name);
+        widgets::section(ui, "Lab");
+        *dirty |= widgets::text(ui, "Name, shown in the title bar", &mut lab.name);
 
-        theme::section(ui, "Appearance");
-        *dirty |= theme::tabs(
+        widgets::section(ui, "Appearance");
+        *dirty |= widgets::tabs(
             ui,
             &mut lab.settings.theme,
             &ThemeChoice::ALL.map(|c| (c, c.label())),
         );
-        theme::caption(
+        widgets::caption(
             ui,
             &format!(
                 "Follow system switches with the desktop. The interface zooms with {} + and −.",
@@ -36,14 +37,14 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             ),
         );
 
-        theme::section(ui, "Data");
+        widgets::section(ui, "Data");
         ui.label(
             RichText::new(storage::short_path(path))
                 .size(T_LABEL)
                 .monospace(),
         )
         .on_hover_text(path.display().to_string());
-        theme::caption(
+        widgets::caption(
             ui,
             "One JSON file, written atomically. Nothing leaves this computer.",
         );
@@ -63,10 +64,10 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             }
         });
 
-        theme::section(ui, "Backups");
+        widgets::section(ui, "Backups");
         let backups = storage::backups(path);
         if backups.is_empty() {
-            theme::caption(ui, "No backups yet.");
+            widgets::caption(ui, "No backups yet.");
         }
         egui::Grid::new("backups").num_columns(2).show(ui, |ui| {
             for backup in backups {
@@ -83,7 +84,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             }
         });
 
-        theme::section(ui, "Help");
+        widgets::section(ui, "Help");
         ui.horizontal_wrapped(|ui| {
             if ui.button("Keyboard shortcuts").clicked() {
                 st.show_shortcuts = true;
@@ -91,33 +92,31 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             if ui.button("About LabTools").clicked() {
                 st.show_about = true;
             }
-            theme::caption(ui, crate::app::VERSION);
+            widgets::caption(ui, crate::app::VERSION);
         });
 
-        theme::section(ui, "Clear the lab");
-        theme::caption(
+        widgets::section(ui, "Clear the lab");
+        widgets::caption(
             ui,
             "Removes every entry, protocol, culture and reagent. A backup is written first.",
         );
-        if theme::danger_button(ui, "Clear all data").clicked() {
+        if widgets::danger_button(ui, "Clear all data").clicked() {
             st.reset_confirm = true;
         }
     });
 
-    if st.reset_confirm {
-        let mut open = true;
-        if theme::confirm(
+    if st.reset_confirm
+        && let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "reset-lab",
-            &mut open,
             "Clear all lab data?",
             "Every notebook entry, protocol, culture, reagent, stock and timer will be removed from this lab file. A backup is written first.",
             "Clear all data",
-        ) {
+        )
+    {
+        if confirmed {
             st.clear_data = true;
-            st.reset_confirm = false;
-        } else if !open {
-            st.reset_confirm = false;
         }
+        st.reset_confirm = false;
     }
 }

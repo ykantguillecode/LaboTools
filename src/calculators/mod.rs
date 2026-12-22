@@ -5,6 +5,7 @@ use egui::{RichText, Ui, vec2};
 use crate::app::UiState;
 use crate::lab::Lab;
 use crate::theme::{self, SP_LG, SP_MD, SP_SM, SP_XL, T_LABEL, T_READOUT, T_SECTION};
+use crate::widgets;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CalcTab {
@@ -434,7 +435,7 @@ pub fn show(ui: &mut Ui, _lab: &mut Lab, st: &mut UiState, _dirty: &mut bool) {
         egui::Panel::left("calculator-list")
             .resizable(false)
             .exact_size(170.0)
-            .frame(theme::list_frame(ui))
+            .frame(widgets::list_frame(ui))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
@@ -442,12 +443,12 @@ pub fn show(ui: &mut Ui, _lab: &mut Lab, st: &mut UiState, _dirty: &mut bool) {
             });
     }
 
-    theme::page(ui, 760.0, |ui| {
+    widgets::page(ui, 760.0, |ui| {
         let title = CalcTab::ALL
             .iter()
             .find(|(tab, _)| *tab == st.calc.tab)
             .map_or("Calculators", |(_, label)| label);
-        theme::page_header(ui, title, "Inputs are not written to the lab file.", |_| {});
+        widgets::page_header(ui, title, "Inputs are not written to the lab file.", |_| {});
 
         if narrow {
             egui::ComboBox::from_id_salt("calculator-pick")
@@ -469,7 +470,7 @@ pub fn show(ui: &mut Ui, _lab: &mut Lab, st: &mut UiState, _dirty: &mut bool) {
         }
 
         ui.add_space(SP_LG);
-        theme::caption(
+        widgets::caption(
             ui,
             "Double-check unit conventions and stock concentrations before you weigh or pipette.",
         );
@@ -479,7 +480,7 @@ pub fn show(ui: &mut Ui, _lab: &mut Lab, st: &mut UiState, _dirty: &mut bool) {
 /// The calculators under their headings.
 fn list(ui: &mut Ui, current: &mut CalcTab) {
     for (heading, range) in CalcTab::GROUPS {
-        theme::caption(ui, heading);
+        widgets::caption(ui, heading);
         for &(tab, label) in &CalcTab::ALL[range] {
             ui.selectable_value(current, tab, label);
         }
@@ -531,7 +532,7 @@ fn short(ui: &mut Ui, drag: egui::DragValue<'_>) -> egui::Response {
 
 fn number(ui: &mut Ui, label: &str, value: &mut f64, speed: f64, suffix: &str) -> bool {
     let mut changed = false;
-    theme::field(ui, label, |ui| {
+    widgets::field(ui, label, |ui| {
         let drag = egui::DragValue::new(value)
             .speed(speed)
             .max_decimals(9)
@@ -551,9 +552,9 @@ fn result_card(
     error: Option<&str>,
 ) {
     let p = theme::palette(ui);
-    theme::card(ui, |ui| {
+    widgets::card(ui, |ui| {
         ui.set_width(ui.available_width());
-        theme::caption(ui, title);
+        widgets::caption(ui, title);
         ui.horizontal(|ui| {
             let copyable = format!("{value} {unit}");
             let number = ui.add(
@@ -575,12 +576,12 @@ fn result_card(
                     ui.close();
                 }
             });
-            theme::caption(ui, unit);
+            widgets::caption(ui, unit);
         });
         ui.add_space(SP_SM);
         for (key, val) in rows {
             ui.horizontal(|ui| {
-                theme::caption(ui, key);
+                widgets::caption(ui, key);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(val).size(T_LABEL).monospace().color(p.text));
                 });
@@ -591,7 +592,7 @@ fn result_card(
             Some(error) => (error, p.bad),
             None => (note, p.muted),
         };
-        ui.label(RichText::new(text).size(T_LABEL).color(color));
+        widgets::small(ui, text, color);
     });
 }
 
@@ -651,7 +652,7 @@ fn molarity(ui: &mut Ui, state: &mut Molarity) {
                 number(ui, "Target concentration", &mut state.molarity, 0.01, " M");
                 number(ui, "Final volume", &mut state.volume_ml, 1.0, " mL");
                 number(ui, "Molecular weight", &mut state.mw, 0.01, " g/mol");
-                theme::caption(ui, "Mass = molarity × volume (L) × molecular weight.");
+                widgets::caption(ui, "Mass = molarity × volume (L) × molecular weight.");
             });
         },
         move |ui| {
@@ -699,7 +700,7 @@ fn dilution(ui: &mut Ui, state: &mut Dilution) {
                 number(ui, "Stock concentration", &mut state.stock, 1.0, "");
                 number(ui, "Working concentration", &mut state.working, 0.1, "");
                 number(ui, "Final volume", &mut state.final_volume_ml, 1.0, " mL");
-                theme::caption(ui, "C₁V₁ = C₂V₂. Concentrations can be any matching unit.");
+                widgets::caption(ui, "C₁V₁ = C₂V₂. Concentrations can be any matching unit.");
             });
         },
         move |ui| {
@@ -744,7 +745,7 @@ fn nucleic(ui: &mut Ui, state: &mut Nucleic) {
         ui,
         |ui| {
             input_group(ui, "Absorbance", |ui| {
-                theme::combo(
+                widgets::combo(
                     ui,
                     "Sample type",
                     "nucleic-kind",
@@ -812,7 +813,7 @@ fn primer(ui: &mut Ui, state: &mut Primer) {
         ui,
         |ui| {
             input_group(ui, "Sequence", |ui| {
-                theme::field(ui, "5' to 3'", |ui| {
+                widgets::field(ui, "5' to 3'", |ui| {
                     ui.add(
                         egui::TextEdit::multiline(&mut state.sequence)
                             .desired_width(f32::INFINITY)
@@ -823,7 +824,7 @@ fn primer(ui: &mut Ui, state: &mut Primer) {
                 });
                 number(ui, "Sodium", &mut state.na_mm, 1.0, " mM");
                 number(ui, "Total strand", &mut state.oligo_nm, 10.0, " nM");
-                theme::caption(
+                widgets::caption(
                     ui,
                     "Nearest-neighbour, monovalent salt only. Mg2+ and additives are not included, so other calculators can differ by a few degrees.",
                 );
@@ -904,11 +905,11 @@ fn primer(ui: &mut Ui, state: &mut Primer) {
                 error.as_deref(),
             );
             if exact && !in_range {
-                theme::caption(ui, "Nearest-neighbour Tm is shown for 8 to 60 nt.");
+                widgets::caption(ui, "Nearest-neighbour Tm is shown for 8 to 60 nt.");
             }
             if let Some(reverse) = reverse {
                 ui.add_space(SP_SM);
-                theme::caption(ui, "Reverse complement, 5' to 3'");
+                widgets::caption(ui, "Reverse complement, 5' to 3'");
                 ui.add(egui::Label::new(RichText::new(&reverse).monospace()).wrap());
                 if ui.button("Copy reverse complement").clicked() {
                     ui.ctx().copy_text(reverse);
@@ -924,7 +925,7 @@ fn pcr(ui: &mut Ui, state: &mut Pcr) {
         ui,
         |ui| {
             input_group(ui, "Reaction", |ui| {
-                theme::field(ui, "Reactions", |ui| {
+                widgets::field(ui, "Reactions", |ui| {
                     short(
                         ui,
                         egui::DragValue::new(&mut state.reactions).range(1..=384),
@@ -933,7 +934,7 @@ fn pcr(ui: &mut Ui, state: &mut Pcr) {
                 number(ui, "Volume each", &mut state.total_volume, 0.5, " µL");
                 number(ui, "Overage", &mut state.overage_percent, 1.0, " %");
                 ui.add_space(SP_SM);
-                theme::caption(ui, "Per reaction");
+                widgets::caption(ui, "Per reaction");
                 number(ui, "Buffer", &mut state.buffer, 0.1, " µL");
                 number(ui, "dNTP mix", &mut state.dntp, 0.05, " µL");
                 number(ui, "Forward primer", &mut state.forward, 0.05, " µL");
@@ -945,7 +946,7 @@ fn pcr(ui: &mut Ui, state: &mut Pcr) {
                 } else {
                     f64::NAN
                 };
-                theme::caption(
+                widgets::caption(
                     ui,
                     &format!(
                         "Water fills the remainder: {} µL per reaction.",
@@ -976,9 +977,9 @@ fn pcr(ui: &mut Ui, state: &mut Pcr) {
             let water = state.water();
             let total = state.total_volume;
 
-            theme::card(ui, |ui| {
+            widgets::card(ui, |ui| {
                 ui.set_width(ui.available_width());
-                theme::caption(ui, "Master mix");
+                widgets::caption(ui, "Master mix");
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(fmt(total * scale, 1))
@@ -986,7 +987,7 @@ fn pcr(ui: &mut Ui, state: &mut Pcr) {
                             .monospace()
                             .color(p.text),
                     );
-                    theme::caption(ui, "µL total");
+                    widgets::caption(ui, "µL total");
                 });
                 ui.add_space(SP_SM);
 
@@ -1003,12 +1004,12 @@ fn pcr(ui: &mut Ui, state: &mut Pcr) {
                     .num_columns(3)
                     .spacing(vec2(SP_LG, SP_SM))
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Component").size(T_LABEL).color(p.muted));
-                        ui.label(RichText::new("Per rxn").size(T_LABEL).color(p.muted));
-                        ui.label(RichText::new("Master mix").size(T_LABEL).color(p.muted));
+                        widgets::small(ui, "Component", p.muted);
+                        widgets::small(ui, "Per rxn", p.muted);
+                        widgets::small(ui, "Master mix", p.muted);
                         ui.end_row();
                         for (name, volume) in rows {
-                            ui.label(RichText::new(name).size(T_LABEL).color(p.text));
+                            widgets::small(ui, name, p.text);
                             ui.label(
                                 RichText::new(format!("{} µL", fmt(volume, 2)))
                                     .size(T_LABEL)
@@ -1040,14 +1041,12 @@ fn pcr(ui: &mut Ui, state: &mut Pcr) {
                     None
                 };
                 if let Some(error) = error {
-                    ui.label(RichText::new(error).size(T_LABEL).color(p.bad));
+                    widgets::small(ui, error, p.bad);
                 } else {
-                    ui.label(
-                        RichText::new(
-                            "Template is included above. Add it separately if you pool the master mix without it.",
-                        )
-                        .size(T_LABEL)
-                        .color(p.muted),
+                    widgets::small(
+                        ui,
+                        "Template is included above. Add it separately if you pool the master mix without it.",
+                        p.muted,
                     );
                 }
             });
@@ -1075,7 +1074,7 @@ fn seeding(ui: &mut Ui, state: &mut Seeding) {
                     1_000.0,
                     " cells",
                 );
-                theme::field(ui, "Wells", |ui| {
+                widgets::field(ui, "Wells", |ui| {
                     let drag = egui::DragValue::new(&mut state.wells)
                         .range(1..=384)
                         .speed(1.0);
@@ -1134,7 +1133,7 @@ fn centrifuge(ui: &mut Ui, state: &mut Centrifuge) {
         ui,
         |ui| {
             input_group(ui, "Rotor", |ui| {
-                theme::tabs(ui, &mut state.mode, &CentrifugeMode::ALL);
+                widgets::tabs(ui, &mut state.mode, &CentrifugeMode::ALL);
                 ui.add_space(SP_SM);
                 number(ui, "Rotor radius", &mut state.radius_cm, 0.1, " cm");
                 match state.mode {
@@ -1151,7 +1150,7 @@ fn centrifuge(ui: &mut Ui, state: &mut Centrifuge) {
                         );
                     }
                 }
-                theme::caption(
+                widgets::caption(
                     ui,
                     "Measure the radius from the spindle centre to the bottom of the tube.",
                 );
@@ -1222,11 +1221,11 @@ fn serial(ui: &mut Ui, state: &mut Serial) {
             input_group(ui, "Series", |ui| {
                 number(ui, "Stock concentration", &mut state.stock, 10.0, "");
                 number(ui, "Dilution factor", &mut state.factor, 1.0, "×");
-                theme::field(ui, "Steps", |ui| {
+                widgets::field(ui, "Steps", |ui| {
                     short(ui, egui::DragValue::new(&mut state.steps).range(1..=12));
                 });
                 number(ui, "Volume each", &mut state.volume_ml, 0.1, " mL");
-                theme::field(ui, "Concentration unit", |ui| {
+                widgets::field(ui, "Concentration unit", |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut state.unit)
                             .desired_width(f32::INFINITY)
@@ -1245,39 +1244,31 @@ fn serial(ui: &mut Ui, state: &mut Serial) {
             let transfer = state.volume_ml / factor;
             let diluent = state.volume_ml - transfer;
 
-            theme::card(ui, |ui| {
+            widgets::card(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new("Dilution series")
-                        .size(T_LABEL)
-                        .color(p.muted),
-                );
-                ui.label(
-                    RichText::new(format!(
+                widgets::small(ui, "Dilution series", p.muted);
+                widgets::small(
+                    ui,
+                    format!(
                         "Transfer {} into {} diluent, {} times.",
                         volume(transfer),
                         volume(diluent),
                         state.steps
-                    ))
-                    .size(T_LABEL)
-                    .color(p.text),
+                    ),
+                    p.text,
                 );
                 ui.add_space(SP_SM);
                 egui::Grid::new("serial-table")
                     .num_columns(3)
                     .spacing(vec2(SP_LG, SP_SM))
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Tube").size(T_LABEL).color(p.muted));
-                        ui.label(RichText::new("Transfer").size(T_LABEL).color(p.muted));
-                        ui.label(RichText::new("Concentration").size(T_LABEL).color(p.muted));
+                        widgets::small(ui, "Tube", p.muted);
+                        widgets::small(ui, "Transfer", p.muted);
+                        widgets::small(ui, "Concentration", p.muted);
                         ui.end_row();
                         for step in 1..=state.steps {
                             let concentration = state.stock / factor.powi(step as i32);
-                            ui.label(
-                                RichText::new(format!("{step}"))
-                                    .size(T_LABEL)
-                                    .color(p.muted),
-                            );
+                            widgets::small(ui, format!("{step}"), p.muted);
                             ui.label(
                                 RichText::new(volume(transfer))
                                     .size(T_LABEL)
@@ -1310,7 +1301,7 @@ fn serial(ui: &mut Ui, state: &mut Serial) {
                         p.muted,
                     )
                 };
-                ui.label(RichText::new(text).size(T_LABEL).color(color));
+                widgets::small(ui, text, color);
             });
         },
     );
@@ -1388,7 +1379,7 @@ fn ligation(ui: &mut Ui, state: &mut Ligation) {
                 .spacing(vec2(SP_LG, SP_SM))
                 .show(ui, |ui| {
                     for head in ["Insert : vector", "Insert mass", "Insert volume"] {
-                        theme::caption(ui, head);
+                        widgets::caption(ui, head);
                     }
                     ui.end_row();
                     for ratio in [1.0, 3.0, 5.0] {

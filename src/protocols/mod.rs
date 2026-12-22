@@ -11,6 +11,7 @@ use crate::format::format_duration;
 use crate::lab::Lab;
 use crate::protocols::model::{Protocol, ProtocolStep};
 use crate::theme::{self, SP_SM, SP_XS, T_LABEL, T_READOUT, T_SECTION, Tone};
+use crate::widgets;
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     if st
@@ -28,9 +29,9 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     let mut new_clicked = false;
     let mut row_delete = None;
 
-    theme::list_panel(ui, "protocol-list").show(ui, |ui| {
-            new_clicked = theme::list_header(ui, "Protocols", false);
-            theme::search(ui, &mut search, "Search procedures");
+    widgets::list_panel(ui, "protocol-list").show(ui, |ui| {
+            new_clicked = widgets::list_header(ui, "Protocols", false);
+            widgets::search(ui, &mut search, "Search procedures");
             ui.add_space(SP_SM);
 
             let needle = search.trim().to_lowercase();
@@ -51,7 +52,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                 .show(ui, |ui| {
                     if protocols.is_empty() {
                         if lab.protocols.is_empty() {
-                            if theme::empty_state(
+                            if widgets::empty_state(
                                 ui,
                                 "No protocols yet",
                                 "Write the procedure once, run it with step timers, and keep the details out of your head.",
@@ -60,7 +61,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                                 new_clicked = true;
                             }
                         } else {
-                            theme::caption(ui, "No protocol matches this search.");
+                            widgets::caption(ui, "No protocol matches this search.");
                         }
                         return;
                     }
@@ -82,7 +83,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                         } else {
                             None
                         };
-                        let response = theme::list_item(
+                        let response = widgets::list_item(
                             ui,
                             ("protocol", protocol.id),
                             protocol.display_name(),
@@ -125,8 +126,8 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     }
 
     let Some(id) = st.selected_protocol else {
-        theme::detail(ui, |ui| {
-            if theme::empty_state(
+        widgets::detail(ui, |ui| {
+            if widgets::empty_state(
                 ui,
                 "No protocol selected",
                 "Pick a procedure from the list, or write a new one.",
@@ -147,7 +148,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     let editing = st.editing_steps == Some(id);
     let mut toggle_editing = false;
 
-    theme::detail(ui, |ui| {
+    widgets::detail(ui, |ui| {
         let Some(protocol) = lab.protocols.iter_mut().find(|p| p.id == id) else {
             return;
         };
@@ -157,10 +158,10 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         let mut start = false;
 
         let has_steps = !protocol.steps.is_empty();
-        changed |= theme::record_header(ui, &mut protocol.name, "Protocol name", focus, |ui| {
-            delete_requested = theme::more_menu(ui, "Delete protocol");
+        changed |= widgets::record_header(ui, &mut protocol.name, "Protocol name", focus, |ui| {
+            delete_requested = widgets::more_menu(ui, "Delete protocol");
             if !running {
-                let button = theme::primary(ui, "Start protocol");
+                let button = widgets::primary(ui, "Start protocol");
                 start = ui
                     .add_enabled(has_steps, button)
                     .on_disabled_hover_text("Add at least one step first")
@@ -182,19 +183,21 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                 Tone::Neutral,
             ));
         }
-        theme::meta(ui, &facts);
+        widgets::meta(ui, &facts);
         ui.add_space(SP_SM);
 
-        theme::pair(ui, |cols| {
-            changed |= theme::text(&mut cols[0], "Category", &mut protocol.category);
-        });
-        changed |= theme::multiline(ui, "Description", &mut protocol.description, 3);
+        changed |= widgets::pair(
+            ui,
+            |ui| widgets::text(ui, "Category", &mut protocol.category),
+            |_| false,
+        );
+        changed |= widgets::multiline(ui, "Description", &mut protocol.description, 3);
 
         if protocol.run.is_some() {
             run_panel(ui, protocol, &mut timer_request, dirty);
         }
 
-        theme::section(ui, "Steps");
+        widgets::section(ui, "Steps");
         ui.horizontal(|ui| {
             let label = if editing {
                 "Done editing"
@@ -208,7 +211,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         });
         ui.add_space(SP_XS);
         if protocol.steps.is_empty() {
-            theme::caption(
+            widgets::caption(
                 ui,
                 "No steps yet. Add the first step so this protocol can be run.",
             );
@@ -263,7 +266,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(RichText::new(title).font(theme::display(T_SECTION)));
                                 if step.minutes > 0 {
-                                    theme::caption(ui, &format!("{} min", step.minutes));
+                                    widgets::caption(ui, &format!("{} min", step.minutes));
                                 }
                             });
                             if !step.detail.trim().is_empty() {
@@ -320,23 +323,21 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     if delete_requested {
         st.confirm_protocol = Some(id);
     }
-    if let Some(protocol_id) = st.confirm_protocol {
-        let mut open = true;
-        if theme::confirm(
+    if let Some(protocol_id) = st.confirm_protocol
+        && let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "delete-protocol",
-            &mut open,
             "Delete this protocol?",
             "The steps and any run in progress will be removed.",
             "Delete protocol",
-        ) {
+        )
+    {
+        if confirmed {
             lab.protocols.retain(|p| p.id != protocol_id);
             st.selected_protocol = None;
-            st.confirm_protocol = None;
             *dirty = true;
-        } else if !open {
-            st.confirm_protocol = None;
         }
+        st.confirm_protocol = None;
     }
 }
 
@@ -386,8 +387,8 @@ fn run_panel(
         .unwrap_or_else(|| ("Protocol complete".to_owned(), 0, String::new()));
     let over = step_minutes > 0 && step_elapsed > (step_minutes as i64 * 60);
 
-    theme::section(ui, "Running");
-    theme::caption(
+    widgets::section(ui, "Running");
+    widgets::caption(
         ui,
         &format!(
             "Step {} of {}, {} total",
@@ -421,16 +422,13 @@ fn run_panel(
         } else {
             format!("target {step_minutes} min")
         };
-        ui.label(
-            RichText::new(target)
-                .size(T_LABEL)
-                .color(if over { p.warn } else { p.muted }),
-        );
+        widgets::small(ui, target, if over { p.warn } else { p.muted });
     });
 
     ui.horizontal_wrapped(|ui| {
         let last = step_index + 1 >= step_count;
-        if theme::primary_button(ui, if last { "Finish protocol" } else { "Next step" }).clicked() {
+        if widgets::primary_button(ui, if last { "Finish protocol" } else { "Next step" }).clicked()
+        {
             protocol.advance_run(now);
             protocol.updated = now;
             *dirty = true;

@@ -7,6 +7,7 @@ use crate::app::UiState;
 use crate::lab::Lab;
 use crate::stocks::model::{Stock, StockKind};
 use crate::theme::{self, SP_SM};
+use crate::widgets;
 
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     if st
@@ -25,9 +26,9 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     let mut new_clicked = false;
     let mut row_delete = None;
 
-    theme::list_panel(ui, "stock-list").show(ui, |ui| {
-            new_clicked = theme::list_header(ui, "Strains & stocks", true);
-            theme::search(ui, &mut search, "Search plasmids, strains, boxes");
+    widgets::list_panel(ui, "stock-list").show(ui, |ui| {
+            new_clicked = widgets::list_header(ui, "Strains & stocks", true);
+            widgets::search(ui, &mut search, "Search plasmids, strains, boxes");
             ui.add_space(SP_SM);
 
             let current = kind_filter.map(StockKind::label).unwrap_or("All types");
@@ -70,7 +71,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                 .show(ui, |ui| {
                     if stocks.is_empty() {
                         if lab.stocks.is_empty() {
-                            if theme::empty_state(
+                            if widgets::empty_state(
                                 ui,
                                 "No stocks yet",
                                 "Record where each plasmid, strain or vial lives so the next person can find it.",
@@ -79,7 +80,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                                 new_clicked = true;
                             }
                         } else {
-                            theme::caption(ui, "Nothing matches this filter.");
+                            widgets::caption(ui, "Nothing matches this filter.");
                         }
                         return;
                     }
@@ -91,7 +92,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                         } else {
                             stock.location()
                         };
-                        let response = theme::list_item(
+                        let response = widgets::list_item(
                             ui,
                             ("stock", stock.id),
                             stock.display_name(),
@@ -135,8 +136,8 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     }
 
     let Some(id) = st.selected_stock else {
-        theme::detail(ui, |ui| {
-            if theme::empty_state(
+        widgets::detail(ui, |ui| {
+            if widgets::empty_state(
                 ui,
                 "No stock selected",
                 "Choose a stock from the list, or record a new one.",
@@ -152,58 +153,64 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     let mut delete_requested = false;
     let focus = st.focus_title == Some(id);
 
-    theme::detail(ui, |ui| {
+    widgets::detail(ui, |ui| {
         let Some(stock) = lab.stocks.iter_mut().find(|s| s.id == id) else {
             return;
         };
 
-        *dirty |= theme::record_header(
+        *dirty |= widgets::record_header(
             ui,
             &mut stock.name,
             "Plasmid, strain or vial",
             focus,
-            |ui| delete_requested = theme::more_menu(ui, "Delete stock"),
+            |ui| delete_requested = widgets::more_menu(ui, "Delete stock"),
         );
 
-        theme::section(ui, "Identity");
-        theme::pair(ui, |cols| {
-            let last = cols.len() - 1;
-            *dirty |= theme::combo(
-                &mut cols[0],
-                "Type",
-                ("stock-kind", stock.id),
-                &mut stock.kind,
-                &StockKind::ALL.map(|k| (k, k.label())),
-            );
-            *dirty |= theme::text(&mut cols[last], "Resistance", &mut stock.resistance);
-        });
-        theme::pair(ui, |cols| {
-            *dirty |= theme::text(&mut cols[0], "Host", &mut stock.host);
-        });
-        *dirty |= theme::multiline(ui, "Genotype or insert", &mut stock.genotype, 2);
+        widgets::section(ui, "Identity");
+        *dirty |= widgets::pair(
+            ui,
+            |ui| {
+                widgets::combo(
+                    ui,
+                    "Type",
+                    ("stock-kind", stock.id),
+                    &mut stock.kind,
+                    &StockKind::ALL.map(|k| (k, k.label())),
+                )
+            },
+            |ui| widgets::text(ui, "Resistance", &mut stock.resistance),
+        );
+        *dirty |= widgets::pair(
+            ui,
+            |ui| widgets::text(ui, "Host", &mut stock.host),
+            |_| false,
+        );
+        *dirty |= widgets::multiline(ui, "Genotype or insert", &mut stock.genotype, 2);
 
-        theme::section(ui, "Freezer location");
-        theme::pair(ui, |cols| {
-            let last = cols.len() - 1;
-            *dirty |= theme::text(&mut cols[0], "Freezer", &mut stock.freezer);
-            *dirty |= theme::text(&mut cols[last], "Box", &mut stock.box_name);
-        });
-        theme::pair(ui, |cols| {
-            let last = cols.len() - 1;
-            *dirty |= theme::text(&mut cols[0], "Position", &mut stock.position);
-            *dirty |= theme::date_required(
-                &mut cols[last],
-                ("stock-stored", stock.id),
-                "Stored on",
-                &mut stock.stored,
-            );
-        });
+        widgets::section(ui, "Freezer location");
+        *dirty |= widgets::pair(
+            ui,
+            |ui| widgets::text(ui, "Freezer", &mut stock.freezer),
+            |ui| widgets::text(ui, "Box", &mut stock.box_name),
+        );
+        *dirty |= widgets::pair(
+            ui,
+            |ui| widgets::text(ui, "Position", &mut stock.position),
+            |ui| {
+                widgets::date_required(
+                    ui,
+                    ("stock-stored", stock.id),
+                    "Stored on",
+                    &mut stock.stored,
+                )
+            },
+        );
         if ui.button("Copy location").clicked() {
             ui.ctx().copy_text(stock.location());
         }
 
-        theme::section(ui, "Notes");
-        *dirty |= theme::multiline(ui, "Provenance, sequencing, cautions", &mut stock.notes, 4);
+        widgets::section(ui, "Notes");
+        *dirty |= widgets::multiline(ui, "Provenance, sequencing, cautions", &mut stock.notes, 4);
     });
 
     if st.focus_title == Some(id) {
@@ -212,22 +219,20 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     if delete_requested {
         st.confirm_stock = Some(id);
     }
-    if let Some(stock_id) = st.confirm_stock {
-        let mut open = true;
-        if theme::confirm(
+    if let Some(stock_id) = st.confirm_stock
+        && let Some(confirmed) = widgets::confirm(
             ui.ctx(),
             "delete-stock",
-            &mut open,
             "Delete this stock?",
             "The freezer location and identity record will be removed.",
             "Delete stock",
-        ) {
+        )
+    {
+        if confirmed {
             lab.stocks.retain(|s| s.id != stock_id);
             st.selected_stock = None;
-            st.confirm_stock = None;
             *dirty = true;
-        } else if !open {
-            st.confirm_stock = None;
         }
+        st.confirm_stock = None;
     }
 }
