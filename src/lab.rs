@@ -135,38 +135,10 @@ impl Lab {
     pub fn low_stock(&self) -> usize {
         self.reagents.iter().filter(|r| r.is_low()).count()
     }
-
-    #[cfg(test)]
-    pub fn expiring_soon(&self) -> usize {
-        self.reagents
-            .iter()
-            .filter(|r| r.expires_soon() && !r.is_expired())
-            .count()
-    }
-
-    #[cfg(test)]
-    pub fn expired(&self) -> usize {
-        self.reagents.iter().filter(|r| r.is_expired()).count()
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::format::today;
-
-    #[test]
-    fn expired_reagents_do_not_count_as_expiring() {
-        let mut lab = Lab::default();
-        for days in [-1, 5] {
-            lab.reagents.push(Reagent {
-                expiry: Some(today() + chrono::Duration::days(days)),
-                ..Reagent::default()
-            });
-        }
-        assert_eq!((lab.expiring_soon(), lab.expired()), (1, 1));
-    }
-
     #[test]
     fn deleting_records_unlinks_but_keeps_plates_and_batches() {
         let mut lab = crate::demo::lab();

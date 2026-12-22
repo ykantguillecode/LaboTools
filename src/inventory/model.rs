@@ -69,3 +69,29 @@ impl Reagent {
             .is_some_and(|d| d <= Self::EXPIRY_WARNING_DAYS)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expiry_is_warned_about_thirty_days_ahead() {
+        for (days, expired, soon) in [
+            (Some(-1), true, true),
+            (Some(0), false, true),
+            (Some(30), false, true),
+            (Some(31), false, false),
+            (None, false, false),
+        ] {
+            let reagent = Reagent {
+                expiry: days.map(|d| today() + chrono::Duration::days(d)),
+                ..Reagent::default()
+            };
+            assert_eq!(
+                (reagent.is_expired(), reagent.expires_soon()),
+                (expired, soon),
+                "{days:?}"
+            );
+        }
+    }
+}

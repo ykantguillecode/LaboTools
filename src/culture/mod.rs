@@ -314,3 +314,86 @@ mod tests {
         assert_eq!(note.protocol_id, Some(7));
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    use crate::test_window::{
+        click, exists, headless, inputs, is_editable, keys, open, scratch, type_into,
+    };
+    use egui::Key;
+    use egui_kittest::kittest::{By, Queryable};
+
+    #[test]
+    fn vials_are_frozen_from_a_culture_and_then_thawed() {
+        let mut h = open(scratch("freeze"));
+        keys(&mut h, Key::Num5);
+        click(&mut h, "Add a cell line", 0);
+        type_into(&mut h, 1, "HeLa");
+        click(&mut h, "Freeze vials", 0);
+        let batch = &h.state().session.lab.freezes[0];
+        assert_eq!((batch.line.as_str(), batch.remaining()), ("HeLa", 1));
+        assert_eq!(batch.culture_id, Some(h.state().session.lab.cultures[0].id));
+
+        click(&mut h, "Thaw", 0);
+        let today = crate::format::iso_date(crate::format::today());
+        {
+            // The batch's own "Frozen on" is today too; the dialog's comes last.
+            let dates: Vec<_> = h
+                .get_all(By::new().predicate(is_editable).value(&today))
+                .collect();
+            let date = dates.last().unwrap();
+            date.focus();
+            date.type_text("x");
+        }
+        h.run_steps(3);
+        click(&mut h, "Record thaw", 0);
+        assert_eq!(
+            h.state().session.lab.freezes[0].remaining(),
+            1,
+            "invalid date"
+        );
+        click(&mut h, "Today", 1);
+        click(&mut h, "Record thaw", 0);
+        assert_eq!(h.state().session.lab.freezes[0].remaining(), 0);
+        click(&mut h, "Remove thaw", 0);
+        assert_eq!(
+            h.state().session.lab.freezes[0].remaining(),
+            0,
+            "asks first"
+        );
+        click(&mut h, "Remove", 0);
+        assert_eq!(h.state().session.lab.freezes[0].remaining(), 1);
+        click(&mut h, "Thaw", 0);
+        click(&mut h, "Record thaw", 0);
+        click(&mut h, "Thaw", 0);
+        assert!(
+            !exists(&h, "Record thaw"),
+            "an empty batch cannot be thawed"
+        );
+    }
+
+    #[test]
+    fn what_is_typed_in_the_passage_dialog_is_recorded() {
+        let mut h = headless();
+        keys(&mut h, Key::Num5);
+        click(&mut h, "Add a cell line", 0);
+        click(&mut h, "Record passage", 0);
+        h.get_by_value("1:4").click();
+        h.run_steps(3);
+        click(&mut h, "1:10", 0);
+        // The dialog's two inputs come after the screen's.
+        let count = inputs(&h);
+        type_into(&mut h, count - 2, "T175");
+        type_into(&mut h, count - 1, "looks healthy");
+        click(&mut h, "Record passage", 1);
+
+        let lab = &h.state().session.lab;
+        assert!(lab.cultures[0].vessel.contains("T175"));
+        let body = &lab.notebook[0].body;
+        assert!(body.starts_with("Split 1:10 into "), "{body}");
+        assert!(
+            body.contains("T175") && body.ends_with("looks healthy"),
+            "{body}"
+        );
+    }
+}

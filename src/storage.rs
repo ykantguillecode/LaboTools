@@ -176,13 +176,13 @@ pub fn short_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::demo;
 
     #[test]
     fn a_v1_file_loads_and_is_upgraded() {
         let lab = parse(r#"{"schema": 1, "name": "old", "reagents": [{"name": "Tris"}]}"#).unwrap();
         assert_eq!(lab.schema, SCHEMA);
         assert!(lab.plates.is_empty() && lab.freezes.is_empty());
+        assert_eq!(lab.reagents[0].name, "Tris");
         let saved = serde_json::to_value(&lab).unwrap();
         assert_eq!(saved["schema"], 2);
     }
@@ -201,22 +201,6 @@ mod tests {
         let kept = backups(&path);
         assert_eq!(kept.len(), 1);
         assert_eq!(fs::read_to_string(&kept[0]).unwrap(), original);
-    }
-
-    #[test]
-    fn a_future_schema_is_rejected() {
-        assert!(parse(r#"{"schema": 3}"#).unwrap_err().contains("schema 3"));
-    }
-
-    #[test]
-    fn plates_and_vials_round_trip() {
-        let lab = demo::lab();
-        let text = serde_json::to_string(&lab).unwrap();
-        let back = parse(&text).unwrap();
-        assert_eq!(back.plates[0].wells, lab.plates[0].wells);
-        assert_eq!(back.freezes.len(), lab.freezes.len());
-        assert_eq!(back.freezes[0].remaining(), lab.freezes[0].remaining());
-        assert_eq!(back.freezes[1].viability, None);
     }
 
     /// Every field of every record, so that a change to the file format shows up.

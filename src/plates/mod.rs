@@ -354,3 +354,164 @@ fn confirmations(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool)
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::create;
+    use crate::lab::Lab;
+    use crate::test_window::{H, click, exists, keys_plain, open_sized, scratch};
+    use crate::ui_state::UiState;
+    use crate::ui_state::View;
+    use crate::window::{MIN_HEIGHT, MIN_WIDTH};
+    use egui::Key;
+    use egui::Modifiers;
+    use egui::accesskit::Role;
+    use egui::vec2;
+    use egui_kittest::kittest::{By, NodeT, Queryable};
+
+    fn open_plates(tag: &str, size: egui::Vec2) -> H<'static> {
+        let mut h = open_sized(scratch(tag), size);
+        h.state_mut().session.lab = Lab::default();
+        create(
+            &mut h.state_mut().session.lab,
+            &mut UiState::default(),
+            &mut false,
+        );
+        h.state_mut().state.view = View::Plates;
+        h.run_steps(4);
+        h
+    }
+
+    /// The count in the inspector's heading, such as "4 wells: A1 to B2".
+    fn selected_wells(h: &H<'_>) -> usize {
+        h.query_all(By::new().predicate(|_| true))
+            .find_map(|node| {
+                let node = node.accesskit_node();
+                let label = node.label().or_else(|| node.value())?;
+                let (count, rest) = label.split_once(' ')?;
+                rest.starts_with("well").then(|| count.parse().ok())?
+            })
+            .expect("the inspector heading")
+    }
+
+    #[test]
+    fn a_well_is_clicked_extended_with_the_keyboard_and_labelled() {
+        let mut h = open_plates("plate-map", vec2(1400.0, 1000.0));
+        click(&mut h, "Well A1, empty", 0);
+        assert_eq!(selected_wells(&h), 1);
+        h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowRight);
+        h.run_steps(2);
+        h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowDown);
+        h.run_steps(2);
+        assert_eq!(selected_wells(&h), 4);
+
+        // Enter goes to Sample, a second Enter applies and returns to the grid.
+        keys_plain(&mut h, Key::Enter);
+        h.get_by_role_and_label(Role::TextInput, "Sample")
+            .type_text("siCtrl");
+        h.run_steps(2);
+        keys_plain(&mut h, Key::Enter);
+        let plate = &h.state().session.lab.plates[0];
+        assert_eq!(plate.wells.len(), 4);
+        assert_eq!(plate.well((1, 1)).unwrap().sample, "siCtrl");
+
+        keys_plain(&mut h, Key::ArrowRight);
+        assert_eq!(selected_wells(&h), 1, "focus should be back on the grid");
+        keys_plain(&mut h, Key::Escape);
+        assert_eq!(selected_wells(&h), 0);
+    }
+
+    #[test]
+    fn apply_button_labels_the_selection_and_clearing_many_asks_first() {
+        let mut h = open_plates("plate-apply", vec2(1400.0, 1000.0));
+        click(&mut h, "Row A", 0);
+        assert_eq!(selected_wells(&h), 12);
+        let condition = h.get_by_role_and_label(Role::TextInput, "Condition");
+        condition.focus();
+        condition.type_text("24 h");
+        h.run_steps(3);
+        click(&mut h, "Apply to 12 wells", 0);
+        assert_eq!(h.state().session.lab.plates[0].wells.len(), 12);
+        click(&mut h, "24 h (12)", 0);
+        assert_eq!(selected_wells(&h), 12);
+        click(&mut h, "Clear wells", 0);
+        assert!(exists(&h, "Clear these wells?"));
+        click(&mut h, "Clear wells", 1);
+        assert!(h.state().session.lab.plates[0].wells.is_empty());
+    }
+
+    #[test]
+    fn unapplied_labels_survive_a_new_selection_with_a_warning() {
+        let mut h = open_plates("plate-carry", vec2(1400.0, 1000.0));
+        click(&mut h, "Well A1, empty", 0);
+        let sample = h.get_by_role_and_label(Role::TextInput, "Sample");
+        sample.focus();
+        sample.type_text("siCtrl");
+        h.run_steps(3);
+        click(&mut h, "Well B2, empty", 0);
+        assert!(exists(&h, "Typed labels are not applied yet."));
+        assert!(h.state().session.lab.plates[0].wells.is_empty());
+        click(&mut h, "Apply to 1 well", 0);
+        assert_eq!(
+            h.state().session.lab.plates[0].well((1, 1)).unwrap().sample,
+            "siCtrl"
+        );
+        assert!(!exists(&h, "Typed labels are not applied yet."));
+    }
+
+    #[test]
+    fn dragging_selects_a_rectangle() {
+        let mut h = open_plates("plate-drag", vec2(1400.0, 1000.0));
+        let from = h.get_by_label("Well B2, empty").rect().center();
+        let to = h.get_by_label("Well D4, empty").rect().center();
+        h.hover_at(from);
+        h.run_steps(1);
+        h.drag_at(from);
+        h.run_steps(1);
+        h.hover_at(to);
+        h.run_steps(2);
+        h.drop_at(to);
+        h.run_steps(2);
+        assert_eq!(selected_wells(&h), 9);
+    }
+
+    #[test]
+    fn all_96_wells_fit_across_the_smallest_window() {
+        let h = open_plates("plate-small", vec2(MIN_WIDTH, MIN_HEIGHT));
+        let first = h.get_by_label("Well A1, empty").rect();
+        let last = h.get_by_label("Well H12, empty").rect();
+        assert!(first.left() > 0.0 && last.right() <= MIN_WIDTH, "{last:?}");
+        assert!(last.bottom() <= MIN_HEIGHT, "{last:?}");
+    }
+
+    #[test]
+    fn typing_then_erasing_a_mixed_field_changes_nothing() {
+        let mut h = open_plates("plate-mixed", vec2(1400.0, 1000.0));
+        for (well, sample) in [("Well A1, empty", "siCtrl"), ("Well A2, empty", "siGAPDH")] {
+            click(&mut h, well, 0);
+            let input = h.get_by_role_and_label(Role::TextInput, "Sample");
+            input.focus();
+            input.type_text(sample);
+            h.run_steps(3);
+            click(&mut h, "Apply to 1 well", 0);
+        }
+        click(&mut h, "Well A1, siCtrl", 0);
+        h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowRight);
+        h.run_steps(2);
+        assert_eq!(selected_wells(&h), 2);
+
+        let sample = h.get_by_role_and_label(Role::TextInput, "Sample");
+        sample.focus();
+        sample.type_text("x");
+        h.run_steps(2);
+        keys_plain(&mut h, Key::Backspace);
+        assert!(
+            h.get_by_label("Apply to 2 wells")
+                .accesskit_node()
+                .is_disabled()
+        );
+        let plate = &h.state().session.lab.plates[0];
+        let samples = [(0, 0), (0, 1)].map(|pos| plate.well(pos).unwrap().sample.as_str());
+        assert_eq!(samples, ["siCtrl", "siGAPDH"]);
+    }
+}

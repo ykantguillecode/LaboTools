@@ -177,3 +177,47 @@ mod testing {
         h.query_all_by_label_contains(text).count()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::calculators::CalcTab;
+    use crate::test_window::{click, exists, headless, keys};
+    use egui::Key;
+
+    #[test]
+    fn the_calculators_menu_offers_every_calculator() {
+        let mut h = headless();
+        click(&mut h, "Tools", 0);
+        click(&mut h, "Calculators", 0);
+        for tab in CalcTab::all() {
+            let label = tab.label();
+            assert!(exists(&h, label), "the Tools menu is missing {label}");
+        }
+        click(&mut h, "Serial dilution", 0);
+        assert!(exists(&h, "Dilution series"));
+    }
+
+    #[test]
+    fn every_calculator_opens_from_the_list() {
+        // One text per calculator that no other one shows.
+        let shown = [
+            "Mass to weigh",
+            "Stock to add",
+            "Dilution series",
+            "Sample type",
+            "Melting temperature, nearest-neighbour",
+            "Reaction",
+            "Keep a vector-only tube as the background control.",
+            "Cell suspension per well",
+            "Rotor radius",
+        ];
+        let mut h = headless();
+        keys(&mut h, Key::Num9);
+        for (index, tab) in CalcTab::all().enumerate() {
+            click(&mut h, tab.label(), 0);
+            for (other, text) in shown.into_iter().enumerate() {
+                assert_eq!(exists(&h, text), other == index, "{}: {text}", tab.label());
+            }
+        }
+    }
+}

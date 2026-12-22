@@ -283,3 +283,68 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         st.notebook.confirm_delete = None;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::test_window::{click, exists, keys, open, scratch, type_into};
+    use egui::Key;
+    use egui_kittest::kittest::Queryable;
+
+    #[test]
+    fn list_rows_carry_a_context_menu() {
+        let path = scratch("menu");
+        let mut h = open(path);
+        keys(&mut h, Key::Num2);
+        click(&mut h, "Write the first entry", 0);
+        type_into(&mut h, 1, "Context menu entry");
+
+        {
+            let row = h.get_by_label("Context menu entry");
+            row.click_secondary();
+        }
+        h.run_steps(4);
+        assert!(exists(&h, "Copy title"), "right-click should offer copy");
+        assert!(
+            exists(&h, "Delete entry"),
+            "right-click should offer delete"
+        );
+
+        {
+            let item = h.get_by_label("Copy title");
+            item.click();
+        }
+        let mut copied = None;
+        for _ in 0..4 {
+            h.step();
+            if let Some(text) = h
+                .output()
+                .platform_output
+                .commands
+                .iter()
+                .find_map(|command| match command {
+                    egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                    _ => None,
+                })
+            {
+                copied = Some(text);
+            }
+        }
+        assert_eq!(
+            copied.as_deref(),
+            Some("Context menu entry"),
+            "the menu item should copy the entry title"
+        );
+
+        {
+            let row = h.get_by_label("Context menu entry");
+            row.click_secondary();
+        }
+        h.run_steps(4);
+        click(&mut h, "Delete entry", 0);
+        h.run_steps(2);
+        assert!(
+            exists(&h, "Delete this entry?"),
+            "deleting from the menu should ask for confirmation"
+        );
+    }
+}

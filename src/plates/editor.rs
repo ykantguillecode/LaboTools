@@ -601,19 +601,3 @@ pub(super) fn legend(ui: &mut Ui, plate: &Plate, state: &mut PlateUi) {
     }
     ui.spacing_mut().item_spacing.y = spacing;
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn typing_then_erasing_a_mixed_field_changes_nothing() {
-        let mut field = Field::from(["a".to_owned(), "b".to_owned()].into_iter());
-        field.text = "x".to_owned();
-        field.changed();
-        assert!(field.edited);
-        field.text.clear();
-        field.changed();
-        assert!(!field.edited);
-    }
-}

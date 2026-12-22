@@ -227,3 +227,167 @@ impl Session {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::demo;
+    use crate::lab::Lab;
+    use crate::session::Session;
+    use crate::storage;
+    use crate::test_window::{H, app_at, click, demo_window, exists, keys, open, scratch, settle};
+    use egui::Key;
+    use egui_kittest::kittest::Queryable;
+
+    /// Opens `text` as the lab file, edits, autosaves and presses Ctrl+S.
+    fn assert_left_untouched(tag: &str, text: &str) -> String {
+        let path = scratch(tag);
+        std::fs::write(&path, text).unwrap();
+        let mut h = open(path.clone());
+        keys(&mut h, Key::N);
+        assert_eq!(h.state().session.lab.notebook.len(), 1);
+        settle(&mut h);
+        keys(&mut h, Key::S);
+        assert_eq!(std::fs::read(&path).unwrap(), text.as_bytes());
+        let error = h
+            .state()
+            .session
+            .load_error()
+            .expect("load error is kept")
+            .to_owned();
+        assert!(exists(&h, &error), "the error should stay on screen");
+        error
+    }
+
+    fn content(lab: &Lab) -> serde_json::Value {
+        serde_json::to_value(lab).unwrap()
+    }
+
+    fn request_close(h: &mut H<'_>) -> bool {
+        let root = egui::ViewportId::ROOT;
+        let viewport = h.input_mut().viewports.entry(root).or_default();
+        viewport.events.push(egui::ViewportEvent::Close);
+        h.step();
+        let cancelled = h.output().viewport_output[&root]
+            .commands
+            .contains(&egui::ViewportCommand::CancelClose);
+        let viewport = h.input_mut().viewports.entry(root).or_default();
+        viewport.events.clear();
+        h.run_steps(2);
+        cancelled
+    }
+
+    #[test]
+    fn a_second_window_cannot_write_over_the_first() {
+        let path = scratch("two-windows");
+        let mut first = open(path.clone());
+        let mut second = open(path.clone());
+        keys(&mut first, Key::N);
+        keys(&mut first, Key::S);
+        let written = std::fs::read(&path).unwrap();
+        keys(&mut second, Key::N);
+        keys(&mut second, Key::N);
+        keys(&mut second, Key::S);
+        assert_eq!(std::fs::read(&path).unwrap(), written);
+        drop(first);
+        drop(second);
+
+        // With both closed, the next window can write again.
+        let mut third = open(path.clone());
+        keys(&mut third, Key::N);
+        keys(&mut third, Key::S);
+        assert_eq!(app_at(&path).session.lab.notebook.len(), 2);
+    }
+
+    #[test]
+    fn a_read_only_lab_writes_no_backup() {
+        let mut h = demo_window();
+        keys(&mut h, Key::Comma);
+        click(&mut h, "Export backup", 0);
+        assert!(exists(&h, "Example lab is not written to disk"));
+    }
+
+    #[test]
+    fn a_corrupt_file_is_never_overwritten() {
+        assert_left_untouched("corrupt", "{ \"name\": \"half a fi");
+    }
+
+    #[test]
+    fn a_newer_schema_is_refused() {
+        let error = assert_left_untouched("schema", r#"{"schema": 3, "name": "future"}"#);
+        assert!(error.contains("schema 3"), "{error}");
+    }
+
+    #[test]
+    fn empty_and_older_files_still_load() {
+        for (tag, text, reagents) in [
+            ("empty-object", "{}", 0),
+            ("old-fields", r#"{"reagents": [{"name": "Tris"}]}"#, 1),
+        ] {
+            let path = scratch(tag);
+            std::fs::write(&path, text).unwrap();
+            let mut h = open(path.clone());
+            keys(&mut h, Key::Num7);
+            assert_eq!(h.query_all_by_label("Tris").next().is_some(), reagents == 1);
+            keys(&mut h, Key::N);
+            keys(&mut h, Key::S);
+            drop(h);
+            let saved = app_at(&path).session.lab;
+            assert_eq!((saved.notebook.len(), saved.reagents.len()), (1, reagents));
+        }
+    }
+
+    #[test]
+    fn a_backup_restores_the_same_content() {
+        let path = scratch("restore");
+        let mut session = Session::open(path.clone(), false);
+        session.lab = demo::lab();
+        let before = content(&session.lab);
+
+        session.clear().unwrap();
+        session.clear().unwrap();
+        let backups = storage::backups(&path);
+        assert_eq!(backups.len(), 2, "same-second backups must not collide");
+
+        let original = backups.last().unwrap().clone();
+        session.restore(&original).unwrap();
+        assert_eq!(content(&session.lab), before);
+        assert_eq!(content(&storage::load(&path).unwrap().unwrap()), before);
+        assert_eq!(storage::backups(&path).len(), 3);
+
+        assert!(
+            session
+                .restore(&path.with_file_name("missing.json"))
+                .is_err()
+        );
+        assert_eq!(content(&session.lab), before);
+    }
+
+    #[test]
+    fn nothing_is_destroyed_when_the_backup_fails() {
+        let path = scratch("backup-fails");
+        std::fs::write(storage::backups_dir(&path), "in the way").unwrap();
+        let mut session = Session::open(path.clone(), false);
+        session.lab = demo::lab();
+        let before = content(&session.lab);
+        assert!(session.clear().is_err());
+        assert!(session.load_example().is_err());
+        assert_eq!(content(&session.lab), before);
+    }
+
+    #[test]
+    fn closing_after_a_failed_save_is_stopped() {
+        let path = scratch("close");
+        let mut h = open(path.clone());
+        let blocker = path.with_extension("json.tmp");
+        std::fs::create_dir(&blocker).unwrap();
+        keys(&mut h, Key::N);
+
+        assert!(request_close(&mut h), "the close should be cancelled");
+        assert!(exists(&h, "Quit without saving"));
+
+        std::fs::remove_dir(&blocker).unwrap();
+        click(&mut h, "Try again", 0);
+        assert_eq!(app_at(&path).session.lab.notebook.len(), 1);
+        assert!(!request_close(&mut h));
+    }
+}

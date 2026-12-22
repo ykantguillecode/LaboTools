@@ -14,6 +14,8 @@ mod settings;
 mod snapshot;
 mod stocks;
 mod storage;
+#[cfg(test)]
+mod test_window;
 mod theme;
 mod timers;
 mod ui_state;
