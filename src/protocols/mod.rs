@@ -347,7 +347,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         )
     {
         if confirmed {
-            lab.protocols.retain(|p| p.id != protocol_id);
+            lab.delete_protocol(protocol_id);
             st.protocols.selected = None;
             *dirty = true;
         }

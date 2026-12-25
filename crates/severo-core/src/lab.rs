@@ -3,6 +3,7 @@
 use crate::format::or_unnamed;
 use serde::{Deserialize, Serialize};
 
+use crate::blots::model::Blot;
 use crate::culture::model::{Culture, FreezeBatch};
 use crate::inventory::model::Reagent;
 use crate::notebook::model::Note;
@@ -14,9 +15,10 @@ use crate::timers::model::BenchTimer;
 pub type Id = u64;
 
 /// Highest lab file schema this build can read and write.
-/// 2 added plates and freeze batches. Newer files are refused; the released
-/// 0.1.0-alpha has no such check and drops both on its next save.
-pub const SCHEMA: u32 = 2;
+/// 2 added plates and freeze batches. 3 added blots, antibodies, qPCR plates and
+/// note attachments. Newer files are refused; the released 0.1.0-alpha has no
+/// such check and drops both on its next save.
+pub const SCHEMA: u32 = 3;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +60,8 @@ pub struct Lab {
     pub timers: Vec<BenchTimer>,
     pub plates: Vec<Plate>,
     pub freezes: Vec<FreezeBatch>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blots: Vec<Blot>,
     pub next_id: Id,
     pub settings: Settings,
 }
@@ -75,6 +79,7 @@ impl Default for Lab {
             timers: Vec::new(),
             plates: Vec::new(),
             freezes: Vec::new(),
+            blots: Vec::new(),
             next_id: 1,
             settings: Settings::default(),
         }
@@ -100,6 +105,7 @@ impl Lab {
             && self.stocks.is_empty()
             && self.plates.is_empty()
             && self.freezes.is_empty()
+            && self.blots.is_empty()
     }
 
     pub fn notes_newest_first(&self) -> Vec<&Note> {
@@ -114,6 +120,34 @@ impl Lab {
         for plate in &mut self.plates {
             if plate.note_id == Some(id) {
                 plate.note_id = None;
+            }
+        }
+        for blot in &mut self.blots {
+            if blot.note_id == Some(id) {
+                blot.note_id = None;
+            }
+        }
+    }
+
+    /// Removes a protocol and unlinks the notebook entries that used it.
+    pub fn delete_protocol(&mut self, id: Id) {
+        self.protocols.retain(|p| p.id != id);
+        for note in &mut self.notebook {
+            if note.protocol_id == Some(id) {
+                note.protocol_id = None;
+            }
+        }
+    }
+
+    /// Removes a reagent and the blot probes' antibody links to it.
+    pub fn delete_reagent(&mut self, id: Id) {
+        self.reagents.retain(|r| r.id != id);
+        for probe in self.blots.iter_mut().flat_map(|b| &mut b.probes) {
+            if probe.primary == Some(id) {
+                probe.primary = None;
+            }
+            if probe.secondary == Some(id) {
+                probe.secondary = None;
             }
         }
     }
@@ -139,6 +173,8 @@ impl Lab {
 
 #[cfg(test)]
 mod tests {
+    use crate::lab::Lab;
+
     #[test]
     fn deleting_records_unlinks_but_keeps_plates_and_batches() {
         let mut lab = crate::demo::lab();
@@ -151,5 +187,51 @@ mod tests {
             (None, None)
         );
         assert_eq!(lab.freezes.len(), 2);
+    }
+
+    #[test]
+    fn deleting_a_note_unlinks_blots_too() {
+        let mut lab = crate::demo::lab();
+        let note = lab.blots[0].note_id.unwrap();
+        lab.delete_note(note);
+        assert_eq!(lab.blots[0].note_id, None);
+    }
+
+    #[test]
+    fn deleting_a_protocol_unlinks_notes() {
+        let mut lab = crate::demo::lab();
+        let protocol = lab.notebook.iter().find_map(|n| n.protocol_id).unwrap();
+        lab.delete_protocol(protocol);
+        assert!(lab.notebook.iter().all(|n| n.protocol_id != Some(protocol)));
+        assert!(lab.protocols.iter().all(|p| p.id != protocol));
+    }
+
+    #[test]
+    fn deleting_a_reagent_unlinks_probes() {
+        let mut lab = crate::demo::lab();
+        let probe = &lab.blots[0].probes[0];
+        let (primary, secondary) = (probe.primary.unwrap(), probe.secondary.unwrap());
+        lab.delete_reagent(primary);
+        let probe = &lab.blots[0].probes[0];
+        assert_eq!((probe.primary, probe.secondary), (None, Some(secondary)));
+        lab.delete_reagent(secondary);
+        assert_eq!(lab.blots[0].probes[0].secondary, None);
+        assert!(
+            lab.reagents
+                .iter()
+                .all(|r| r.id != primary && r.id != secondary)
+        );
+    }
+
+    #[test]
+    fn deleting_a_probe_purges_its_signals() {
+        let mut lab: Lab = crate::demo::lab();
+        let blot = &mut lab.blots[0];
+        let gone = blot.probes[0].id;
+        let kept = blot.probes[1].id;
+        blot.delete_probe(gone);
+        assert_eq!(blot.probes.len(), 1);
+        assert!(blot.lanes.iter().all(|l| !l.signals.contains_key(&gone)));
+        assert!(blot.lanes.iter().all(|l| l.signals.contains_key(&kept)));
     }
 }

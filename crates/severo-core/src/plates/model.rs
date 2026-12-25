@@ -84,6 +84,90 @@ pub struct Well {
     pub condition: String,
     pub replicate: Option<u32>,
     pub colour: u8,
+    /// qPCR gene being amplified in this well.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub target: String,
+    #[serde(skip_serializing_if = "WellTask::is_unknown")]
+    pub task: WellTask,
+    /// Standard-curve quantity, for `WellTask::Standard` wells.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quantity: Option<f64>,
+    /// Measured Ct (or Cq); never copied to a duplicate plate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ct: Option<f64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub excluded: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WellTask {
+    #[default]
+    Unknown,
+    Standard,
+    /// No-template control.
+    Ntc,
+    /// No reverse transcriptase control.
+    NoRt,
+}
+
+impl WellTask {
+    fn is_unknown(&self) -> bool {
+        *self == Self::Unknown
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unknown => "Unknown",
+            Self::Standard => "Standard",
+            Self::Ntc => "NTC",
+            Self::NoRt => "No-RT",
+        }
+    }
+}
+
+/// qPCR settings of a plate. Plain plates have none.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Qpcr {
+    /// Reference (housekeeping) gene names.
+    pub references: Vec<String>,
+    /// Control sample the fold changes are relative to.
+    pub control: String,
+    pub mix: QpcrMix,
+    pub efficiencies: Vec<TargetEfficiency>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QpcrMix {
+    pub reaction_ul: f64,
+    pub master_x: f64,
+    pub primer_stock_um: f64,
+    pub primer_final_nm: f64,
+    pub template_ul: f64,
+    pub overage_percent: f64,
+}
+
+impl Default for QpcrMix {
+    fn default() -> Self {
+        Self {
+            reaction_ul: 20.0,
+            master_x: 2.0,
+            primer_stock_um: 10.0,
+            primer_final_nm: 400.0,
+            template_ul: 2.0,
+            overage_percent: 10.0,
+        }
+    }
+}
+
+/// Amplification efficiency of one target, as a fraction (1.0 is 100%).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TargetEfficiency {
+    pub target: String,
+    pub efficiency: f64,
 }
 
 impl Well {
@@ -95,6 +179,10 @@ impl Well {
         self.sample.trim().is_empty()
             && self.condition.trim().is_empty()
             && self.replicate.is_none()
+            && self.target.trim().is_empty()
+            && self.task.is_unknown()
+            && self.quantity.is_none()
+            && self.ct.is_none()
     }
 
     /// "siCtrl, 24 h, replicate 1", or "empty".
@@ -104,6 +192,12 @@ impl Well {
             .filter(|s| !s.trim().is_empty())
             .cloned()
             .collect();
+        if !self.target.trim().is_empty() {
+            parts.push(self.target.trim().to_owned());
+        }
+        if !self.task.is_unknown() {
+            parts.push(self.task.label().to_owned());
+        }
         if let Some(n) = self.replicate {
             parts.push(format!("replicate {n}"));
         }
@@ -143,6 +237,8 @@ pub struct Plate {
     pub date: NaiveDate,
     pub note_id: Option<Id>,
     pub notes: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qpcr: Option<Qpcr>,
     /// Only assigned wells, unique by position, row-major.
     pub wells: Vec<Well>,
 }
@@ -156,6 +252,7 @@ impl Default for Plate {
             date: today(),
             note_id: None,
             notes: String::new(),
+            qpcr: None,
             wells: Vec::new(),
         }
     }
@@ -263,23 +360,34 @@ impl Plate {
         groups
     }
 
+    /// A fresh unlinked copy of the layout; measured Ct values stay behind.
     pub fn duplicate(&self, id: Id) -> Self {
-        Self {
+        let mut copy = Self {
             id,
             name: format!("{} (copy)", self.display_name()),
             date: today(),
             note_id: None,
             ..self.clone()
+        };
+        for well in &mut copy.wells {
+            well.ct = None;
+            well.excluded = false;
         }
+        copy
     }
 
     /// Header plus one row per well of the format, assigned or not.
-    fn table(&self) -> Vec<[String; 6]> {
-        let header = ["Well", "Row", "Column", "Sample", "Condition", "Replicate"];
-        std::iter::once(header.map(str::to_owned))
+    /// qPCR plates add Target, Task and Ct columns.
+    fn table(&self) -> Vec<Vec<String>> {
+        let qpcr = self.qpcr.is_some();
+        let mut header = vec!["Well", "Row", "Column", "Sample", "Condition", "Replicate"];
+        if qpcr {
+            header.extend(["Target", "Task", "Ct"]);
+        }
+        std::iter::once(header.into_iter().map(str::to_owned).collect())
             .chain(self.format.positions().map(|pos| {
                 let well = self.well(pos);
-                [
+                let mut row = vec![
                     well_name(pos),
                     row_name(pos.0).to_string(),
                     (u32::from(pos.1) + 1).to_string(),
@@ -288,7 +396,20 @@ impl Plate {
                     well.and_then(|w| w.replicate)
                         .map(|n| n.to_string())
                         .unwrap_or_default(),
-                ]
+                ];
+                if qpcr {
+                    row.push(well.map(|w| w.target.clone()).unwrap_or_default());
+                    row.push(
+                        well.filter(|w| !w.task.is_unknown())
+                            .map_or(String::new(), |w| w.task.label().to_owned()),
+                    );
+                    row.push(
+                        well.and_then(|w| w.ct)
+                            .map(|ct| ct.to_string())
+                            .unwrap_or_default(),
+                    );
+                }
+                row
             }))
             .collect()
     }
@@ -434,5 +555,47 @@ mod tests {
         plate.assign(&rectangle((7, 11), (7, 11)), &sample_edit("a"));
         assert!(!plate.fits(PlateFormat::W48));
         assert!(plate.fits(PlateFormat::W96));
+    }
+
+    #[test]
+    fn a_plain_plate_serialises_without_qpcr_fields() {
+        let mut plate = Plate::default();
+        plate.assign(&rectangle((0, 0), (0, 0)), &sample_edit("a"));
+        let text = serde_json::to_string(&plate).unwrap();
+        for key in ["qpcr", "target", "task", "quantity", "ct", "excluded"] {
+            assert!(!text.contains(&format!("\"{key}\"")), "{key}: {text}");
+        }
+        assert_eq!(plate.table()[0].len(), 6);
+        assert_eq!(plate.wells[0].describe(), "a");
+    }
+
+    #[test]
+    fn a_qpcr_duplicate_keeps_the_layout_but_not_the_ct() {
+        let mut plate = Plate {
+            qpcr: Some(Qpcr::default()),
+            ..Plate::default()
+        };
+        plate.assign(&rectangle((0, 0), (0, 1)), &sample_edit("a"));
+        for well in &mut plate.wells {
+            well.target = "GAPDH".to_owned();
+            well.ct = Some(21.5);
+            well.excluded = true;
+        }
+        let copy = plate.duplicate(2);
+        assert!(copy.qpcr.is_some());
+        assert!(copy.wells.iter().all(|w| w.target == "GAPDH"));
+        assert!(copy.wells.iter().all(|w| w.ct.is_none() && !w.excluded));
+        assert!(plate.wells.iter().all(|w| w.ct == Some(21.5)));
+        assert_eq!(copy.table()[0].len(), 9);
+    }
+
+    #[test]
+    fn a_well_with_only_a_ct_stays_assigned() {
+        let mut plate = Plate::default();
+        let wells = rectangle((0, 0), (0, 0));
+        plate.assign(&wells, &sample_edit("a"));
+        plate.wells[0].ct = Some(20.0);
+        plate.assign(&wells, &sample_edit(""));
+        assert_eq!(plate.wells.len(), 1);
     }
 }

@@ -19,6 +19,16 @@ pub struct Note {
     pub status: NoteStatus,
     pub experiment: String,
     pub protocol_id: Option<Id>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+}
+
+/// A file kept with the entry; `file` is a path or name the UI resolves.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Attachment {
+    pub file: String,
+    pub name: String,
 }
 
 impl Default for Note {
@@ -33,6 +43,7 @@ impl Default for Note {
             status: NoteStatus::Completed,
             experiment: String::new(),
             protocol_id: None,
+            attachments: Vec::new(),
         }
     }
 }

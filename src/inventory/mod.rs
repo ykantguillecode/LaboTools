@@ -302,7 +302,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         )
     {
         if confirmed {
-            lab.reagents.retain(|r| r.id != reagent_id);
+            lab.delete_reagent(reagent_id);
             st.inventory.selected = None;
             *dirty = true;
         }

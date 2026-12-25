@@ -22,6 +22,28 @@ pub struct Reagent {
     pub expiry: Option<NaiveDate>,
     pub notes: String,
     pub updated: NaiveDate,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub antibody: Option<Antibody>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AntibodyRole {
+    #[default]
+    Primary,
+    Secondary,
+}
+
+/// Western blot details of a reagent. In a secondary, `target` is the species it recognises.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Antibody {
+    pub role: AntibodyRole,
+    pub target: String,
+    pub host: String,
+    pub conjugate: String,
+    /// Working dilution as the denominator: 1000 means 1:1000.
+    pub dilution: f64,
 }
 
 impl Default for Reagent {
@@ -39,6 +61,7 @@ impl Default for Reagent {
             expiry: None,
             notes: String::new(),
             updated: today(),
+            antibody: None,
         }
     }
 }

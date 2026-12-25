@@ -250,7 +250,7 @@ mod tests {
         assert!(lab.plates.is_empty() && lab.freezes.is_empty());
         assert_eq!(lab.reagents[0].name, "Tris");
         let saved = serde_json::to_value(&lab).unwrap();
-        assert_eq!(saved["schema"], 2);
+        assert_eq!(saved["schema"], 3);
     }
 
     #[test]
@@ -269,18 +269,22 @@ mod tests {
         assert_eq!(fs::read_to_string(&kept[0]).unwrap(), original);
     }
 
-    /// Every field of every record, so that a change to the file format shows up.
-    #[test]
-    fn the_lab_file_format_does_not_change() {
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/lab-schema2.json");
-        let dir = std::env::temp_dir().join("severo-storage-format");
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(name);
         let _ = fs::remove_dir_all(&dir);
-        let path = dir.join("lab.json");
-        save(&load(&fixture).unwrap().unwrap(), &path).unwrap();
-        let before = fs::read_to_string(&fixture).unwrap();
-        let after = fs::read_to_string(&path).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("lab.json")
+    }
+
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/testdata")
+            .join(name)
+    }
+
+    /// Line by line; timestamps are written in the local offset, so compare the instants.
+    fn assert_same_lines(before: &str, after: &str) {
         assert_eq!(after.lines().count(), before.lines().count(), "{after}");
-        // Timestamps are written in the local offset, so compare the instants.
         let instant = |line: &str| {
             let value = line.trim().split_once(": ")?.1.trim_end_matches(',');
             chrono::DateTime::parse_from_rfc3339(value.trim_matches('"')).ok()
@@ -291,6 +295,52 @@ mod tests {
                 _ => assert_eq!(new, old),
             }
         }
+    }
+
+    /// Every field of every record, so that a change to the file format shows up.
+    #[test]
+    fn the_lab_file_format_does_not_change() {
+        let fixture = fixture("lab-schema3.json");
+        let path = scratch("severo-storage-format");
+        save(&load(&fixture).unwrap().unwrap(), &path).unwrap();
+        let before = fs::read_to_string(&fixture).unwrap();
+        let after = fs::read_to_string(&path).unwrap();
+        assert_same_lines(&before, &after);
+    }
+
+    #[test]
+    fn a_v3_file_round_trips_without_loss() {
+        let lab = load(&fixture("lab-schema3.json")).unwrap().unwrap();
+        assert!(!lab.blots.is_empty() && lab.plates.iter().any(|p| p.qpcr.is_some()));
+        let again = parse(&serde_json::to_string(&lab).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&lab).unwrap(),
+            serde_json::to_value(&again).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_v2_file_loads_whole_and_is_saved_as_v3_after_a_copy() {
+        let v2 = fixture("lab-schema2.json");
+        let path = scratch("severo-storage-v2-to-v3");
+        fs::copy(&v2, &path).unwrap();
+        let lab = load(&path).unwrap().unwrap();
+        assert_eq!(lab.schema, SCHEMA);
+        assert!(lab.blots.is_empty());
+        assert!(lab.plates.iter().all(|p| p.qpcr.is_none()));
+        save(&lab, &path).unwrap();
+        let before = fs::read_to_string(&v2).unwrap();
+        let after = fs::read_to_string(&path).unwrap();
+        // Nothing of the old file is lost: it differs only in the schema number.
+        assert_same_lines(&before.replace("\"schema\": 2", "\"schema\": 3"), &after);
+        let kept = backups(&path);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(
+            fs::read_to_string(&kept[0]).unwrap(),
+            fs::read_to_string(&v2).unwrap()
+        );
+        save(&lab, &path).unwrap();
+        assert_eq!(backups(&path).len(), 1, "a v3 file is not copied again");
     }
 
     #[test]

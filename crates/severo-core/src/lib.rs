@@ -1,5 +1,6 @@
 //! The lab's data and storage, free of any UI.
 
+pub mod blots;
 pub mod culture;
 pub mod demo;
 pub mod format;

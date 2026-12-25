@@ -2,11 +2,12 @@
 
 use chrono::Local;
 
+use crate::blots::model::{Blot, Lane, Probe};
 use crate::culture::model::{Culture, CultureStatus, FreezeBatch, Thaw};
-use crate::inventory::model::Reagent;
+use crate::inventory::model::{Antibody, AntibodyRole, Reagent};
 use crate::lab::Lab;
-use crate::notebook::model::{Note, NoteStatus};
-use crate::plates::model::{Plate, WellEdit, rectangle};
+use crate::notebook::model::{Attachment, Note, NoteStatus};
+use crate::plates::model::{Plate, Qpcr, TargetEfficiency, WellEdit, WellTask, rectangle};
 use crate::protocols::model::{Protocol, ProtocolStep};
 use crate::stocks::model::{Stock, StockKind};
 use crate::timers::model::BenchTimer;
@@ -83,6 +84,10 @@ pub fn lab() -> Lab {
         status: NoteStatus::Running,
         experiment: "EXP-024 GFP localisation".to_owned(),
         protocol_id: Some(transfection_protocol),
+        attachments: vec![Attachment {
+            file: "gfp-24h.png".to_owned(),
+            name: "GFP at 24 h".to_owned(),
+        }],
     });
 
     push_note(&mut lab, Note { id: 0,
@@ -94,6 +99,7 @@ pub fn lab() -> Lab {
         status: NoteStatus::Completed,
         experiment: String::new(),
         protocol_id: Some(passage_protocol),
+        attachments: Vec::new(),
     });
 
     push_note(&mut lab, Note { id: 0,
@@ -105,6 +111,7 @@ pub fn lab() -> Lab {
         status: NoteStatus::Planned,
         experiment: "EXP-025 expression panel".to_owned(),
         protocol_id: None,
+        attachments: Vec::new(),
     });
 
     push_culture(
@@ -179,6 +186,7 @@ pub fn lab() -> Lab {
             expiry: Some(day + chrono::Duration::days(120)),
             notes: "Opened 12 Nov. Store at 4 °C, protect from light.".to_owned(),
             updated: ago(1),
+            antibody: None,
         },
     );
 
@@ -197,6 +205,7 @@ pub fn lab() -> Lab {
             expiry: Some(day + chrono::Duration::days(180)),
             notes: "Heat-inactivated 30 min at 56 °C. Aliquot to avoid freeze-thaw.".to_owned(),
             updated: ago(6),
+            antibody: None,
         },
     );
 
@@ -215,6 +224,7 @@ pub fn lab() -> Lab {
             expiry: Some(day + chrono::Duration::days(60)),
             notes: String::new(),
             updated: ago(2),
+            antibody: None,
         },
     );
 
@@ -233,6 +243,7 @@ pub fn lab() -> Lab {
             expiry: Some(day + chrono::Duration::days(75)),
             notes: "Two more transfections left. Reorder before the end of the month.".to_owned(),
             updated: ago(1),
+            antibody: None,
         },
     );
 
@@ -251,6 +262,7 @@ pub fn lab() -> Lab {
             expiry: Some(day + chrono::Duration::days(9)),
             notes: "Aliquot 10 µL, avoid repeated freeze-thaw.".to_owned(),
             updated: ago(12),
+            antibody: None,
         },
     );
 
@@ -269,6 +281,7 @@ pub fn lab() -> Lab {
             expiry: Some(day + chrono::Duration::days(45)),
             notes: String::new(),
             updated: ago(9),
+            antibody: None,
         },
     );
 
@@ -384,6 +397,17 @@ pub fn lab() -> Lab {
     }
     lab.plates.push(plate);
 
+    let qpcr_note = lab
+        .notebook
+        .iter()
+        .find(|n| n.title.starts_with("qPCR"))
+        .map(|n| n.id);
+    lab.plates.push(demo_qpcr(lab.next_id, day, qpcr_note));
+    lab.next_id += 1;
+
+    let blot = demo_blot(&mut lab, day, note_id);
+    lab.blots.push(blot);
+
     for (line, passage, frozen, location, viability, thawed) in [
         (
             "HeLa",
@@ -428,6 +452,167 @@ pub fn lab() -> Lab {
     lab.next_id = next;
 
     lab
+}
+
+/// 2 targets (GAPDH is the reference) x control, treated and NTC, in triplicate.
+fn demo_qpcr(id: u64, day: chrono::NaiveDate, note_id: Option<u64>) -> Plate {
+    let mut plate = Plate {
+        id,
+        name: "MYC expression qPCR".to_owned(),
+        date: day,
+        note_id,
+        qpcr: Some(Qpcr {
+            references: vec!["GAPDH".to_owned()],
+            control: "Ctrl".to_owned(),
+            efficiencies: vec![
+                TargetEfficiency {
+                    target: "GAPDH".to_owned(),
+                    efficiency: 0.98,
+                },
+                TargetEfficiency {
+                    target: "MYC".to_owned(),
+                    efficiency: 1.0,
+                },
+            ],
+            ..Qpcr::default()
+        }),
+        ..Plate::default()
+    };
+    for (row, target, ctrl_ct, treated_ct) in [(0u8, "GAPDH", 18.2, 18.4), (1, "MYC", 26.0, 24.1)] {
+        for (col, sample, ct) in [
+            (0u8, "Ctrl", Some(ctrl_ct)),
+            (3, "Treated", Some(treated_ct)),
+            (6, "NTC", None),
+        ] {
+            let cols = rectangle((row, col), (row, col + 2));
+            plate.assign(
+                &cols,
+                &WellEdit {
+                    sample: Some(sample.to_owned()),
+                    number: true,
+                    ..WellEdit::default()
+                },
+            );
+            for well in plate.wells.iter_mut().filter(|w| cols.contains(&w.pos())) {
+                well.target = target.to_owned();
+                if sample == "NTC" {
+                    well.task = WellTask::Ntc;
+                } else {
+                    let rep = f64::from(well.replicate.unwrap_or(1));
+                    well.ct = ct.map(|ct| ct + (rep - 2.0) * 0.1);
+                }
+            }
+        }
+    }
+    // One outlier replicate, left out of the analysis.
+    if let Some(well) = plate.wells.iter_mut().find(|w| w.pos() == (1, 5)) {
+        well.ct = Some(27.9);
+        well.excluded = true;
+    }
+    plate
+}
+
+fn demo_blot(lab: &mut Lab, day: chrono::NaiveDate, note_id: Option<u64>) -> Blot {
+    let mut antibody = |name: &str, catalog: &str, role, target: &str, host: &str, dilution| {
+        let conjugate = if role == AntibodyRole::Secondary {
+            "HRP"
+        } else {
+            ""
+        };
+        push_reagent(
+            lab,
+            Reagent {
+                name: name.to_owned(),
+                vendor: "Cell Signaling".to_owned(),
+                catalog: catalog.to_owned(),
+                quantity: 100.0,
+                unit: "µL".to_owned(),
+                location: "Fridge · antibodies".to_owned(),
+                antibody: Some(Antibody {
+                    role,
+                    target: target.to_owned(),
+                    host: host.to_owned(),
+                    conjugate: conjugate.to_owned(),
+                    dilution,
+                }),
+                ..Reagent::default()
+            },
+        );
+        lab.reagents.last().map(|r| r.id)
+    };
+    let myc = antibody(
+        "Anti-c-Myc",
+        "13987",
+        AntibodyRole::Primary,
+        "c-Myc",
+        "Rabbit",
+        1000.0,
+    );
+    let gapdh = antibody(
+        "Anti-GAPDH",
+        "97166",
+        AntibodyRole::Primary,
+        "GAPDH",
+        "Mouse",
+        5000.0,
+    );
+    let anti_rabbit = antibody(
+        "Anti-rabbit IgG HRP",
+        "7074",
+        AntibodyRole::Secondary,
+        "Rabbit",
+        "Goat",
+        3000.0,
+    );
+    let anti_mouse = antibody(
+        "Anti-mouse IgG HRP",
+        "7076",
+        AntibodyRole::Secondary,
+        "Mouse",
+        "Horse",
+        3000.0,
+    );
+
+    let probes = [
+        ("c-Myc", 57.0, false, myc, 1000.0, anti_rabbit),
+        ("GAPDH", 37.0, true, gapdh, 5000.0, anti_mouse),
+    ]
+    .map(
+        |(target, kda, loading_control, primary, primary_dilution, secondary)| Probe {
+            id: lab.new_id(),
+            target: target.to_owned(),
+            kda,
+            loading_control,
+            primary,
+            primary_dilution,
+            secondary,
+            secondary_dilution: 3000.0,
+            volume_ml: 10.0,
+        },
+    );
+    let lanes = [
+        ("Ctrl", "rep 1", [1200.0, 5100.0]),
+        ("Ctrl", "rep 2", [1350.0, 5300.0]),
+        ("Treated", "rep 1", [4100.0, 5000.0]),
+        ("Treated", "rep 2", [3900.0, 4800.0]),
+    ]
+    .map(|(sample, condition, signals)| Lane {
+        sample: sample.to_owned(),
+        condition: condition.to_owned(),
+        ug_per_ul: 2.0,
+        ladder: false,
+        signals: probes.iter().map(|p| p.id).zip(signals).collect(),
+    });
+    Blot {
+        id: lab.new_id(),
+        name: "c-Myc after treatment".to_owned(),
+        date: day,
+        note_id,
+        control: "Ctrl".to_owned(),
+        lanes: lanes.to_vec(),
+        probes: probes.to_vec(),
+        ..Blot::default()
+    }
 }
 
 fn step(title: &str, detail: &str, minutes: u32) -> ProtocolStep {

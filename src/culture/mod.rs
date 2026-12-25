@@ -154,6 +154,7 @@ pub fn record_passage(lab: &mut Lab, draft: &PassageDraft) -> u32 {
         status: NoteStatus::Completed,
         experiment: String::new(),
         protocol_id: passage_protocol,
+        attachments: Vec::new(),
     });
 
     new_passage
