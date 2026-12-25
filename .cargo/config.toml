@@ -1,0 +1,7 @@
+# 12 GB machine: cap parallel rustc and debuginfo so builds do not run out of RAM.
+# Worktrees under .claude/ inherit this file.
+[build]
+jobs = 4
+
+[profile.dev]
+debug = "line-tables-only"
