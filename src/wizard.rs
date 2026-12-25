@@ -76,10 +76,7 @@ pub fn show(ui: &mut egui::Ui, session: &mut Session, wizard: &mut Option<State>
                         widgets::caption(ui, "Shown in the title bar and on the Today screen.");
                     }
                     1 => settings::look_form(ui, &mut session.lab.settings, &mut changed),
-                    2 => {
-                        settings::areas_form(ui, &mut session.lab.settings, &mut changed);
-                        widgets::caption(ui, "Data and shortcuts are never removed.");
-                    }
+                    2 => settings::areas_form(ui, &mut session.lab.settings, &mut changed),
                     _ => {
                         widgets::tabs(
                             ui,
@@ -130,7 +127,7 @@ fn progress(ui: &mut egui::Ui, step: usize) {
     ui.horizontal(|ui| {
         for i in 0..STEPS {
             let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-            let on = motion::strength(ui.ctx(), ui.id().with(("dot", i)), i <= step);
+            let on = motion::strength(ui.ctx(), ui.scope_id().with(("dot", i)), i <= step);
             ui.painter()
                 .circle_filled(rect.center(), 4.0, p.line.lerp_to_gamma(p.accent, on));
         }
@@ -151,7 +148,9 @@ mod tests {
 
     use crate::app::Severo;
     use crate::session::Session;
-    use crate::test_window::{H, click, exists, inputs, keys_plain, scratch, type_into, window};
+    use crate::test_window::{
+        H, click, exists, inputs, keys, keys_plain, scratch, type_into, window,
+    };
 
     fn first_run(path: PathBuf, legacy: Option<&std::path::Path>, demo: bool) -> bool {
         Session::open(path, legacy, demo).first_run
@@ -202,6 +201,8 @@ mod tests {
         let path = scratch("wiz-flow");
         let mut h = launch(&path);
         assert_eq!(inputs(&h), 1);
+        type_into(&mut h, 0, "");
+        keys(&mut h, Key::A);
         type_into(&mut h, 0, "Bench 7");
         keys_plain(&mut h, Key::Enter);
         click(&mut h, "Dark", 0);
@@ -212,7 +213,7 @@ mod tests {
         assert!(exists(&h, "Step 4 of 4"));
         click(&mut h, "Example lab", 0);
         click(&mut h, "Start", 0);
-        assert!(h.state().wizard.is_none());
+        assert!(h.state().state.wizard.is_none());
         drop(h);
 
         assert!(!first_run(path.clone(), None, false));

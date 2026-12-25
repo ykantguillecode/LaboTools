@@ -217,9 +217,12 @@ impl Severo {
                     widgets::small(ui, lab, p.muted);
 
                     ui.add_space(theme::SP_MD);
-                    egui::MenuBar::new().ui(ui, |ui| {
-                        self.menus(ui);
-                    });
+                    // The setup assistant is modal: no menu can change data under it.
+                    if self.state.wizard.is_none() {
+                        egui::MenuBar::new().ui(ui, |ui| {
+                            self.menus(ui);
+                        });
+                    }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         window::buttons(ui);
