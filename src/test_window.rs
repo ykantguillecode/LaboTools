@@ -23,7 +23,7 @@ pub(crate) fn app_at(path: &Path) -> Severo {
     Severo::for_test(path, false)
 }
 
-fn window(app: Severo, size: egui::Vec2) -> H<'static> {
+pub(crate) fn window(app: Severo, size: egui::Vec2) -> H<'static> {
     let mut h = Harness::builder()
         .with_size(size)
         .build_ui_state(|ui, app: &mut Severo| app.ui_root(ui), app);

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use egui::{RichText, Sense, Stroke, vec2};
 
-use crate::lab::{Accent, Area, Lab, ThemeChoice};
+use crate::lab::{Accent, Area, Lab, Settings, ThemeChoice};
 use crate::storage;
 use crate::theme::{SP_SM, T_LABEL};
 use crate::ui_state::{AppDialog, UiState};
@@ -36,46 +36,8 @@ pub fn show(
         widgets::section(ui, "Lab");
         *dirty |= widgets::text(ui, "Name, shown in the title bar", &mut lab.name);
 
-        widgets::section(ui, "Appearance");
-        *dirty |= widgets::tabs(
-            ui,
-            &mut lab.settings.theme,
-            &ThemeChoice::ALL.map(|c| (c, c.label())),
-        );
-        widgets::caption(ui, "Follow system switches with the desktop.");
-
-        widgets::section(ui, "Accent");
-        *dirty |= accent_picker(ui, &mut lab.settings.accent);
-
-        widgets::section(ui, "Size");
-        *dirty |= widgets::tabs(
-            ui,
-            &mut lab.settings.scale,
-            &SCALES.map(|s| (s, scale_label(s))),
-        );
-        widgets::caption(
-            ui,
-            &format!(
-                "Scales text and controls. {} + and − zoom for now without changing it.",
-                crate::ui_state::MOD
-            ),
-        );
-        *dirty |= ui
-            .checkbox(&mut lab.settings.reduce_motion, "Reduce motion")
-            .changed();
-
-        widgets::section(ui, "Areas");
-        ui.horizontal_wrapped(|ui| {
-            for area in Area::ALL {
-                *dirty |= ui
-                    .checkbox(lab.settings.areas.get_mut(area), area.label())
-                    .changed();
-            }
-        });
-        widgets::caption(
-            ui,
-            "Hides the matching screens from the sidebar. Their data and shortcuts stay.",
-        );
+        look_form(ui, &mut lab.settings, dirty);
+        areas_form(ui, &mut lab.settings, dirty);
 
         widgets::section(ui, "Data");
         ui.label(
@@ -146,6 +108,53 @@ pub fn show(
     });
 
     request
+}
+
+/// Theme, accent, size and motion; shared with the setup assistant.
+pub fn look_form(ui: &mut egui::Ui, settings: &mut Settings, dirty: &mut bool) {
+    widgets::section(ui, "Appearance");
+    *dirty |= widgets::tabs(
+        ui,
+        &mut settings.theme,
+        &ThemeChoice::ALL.map(|c| (c, c.label())),
+    );
+    widgets::caption(ui, "Follow system switches with the desktop.");
+
+    widgets::section(ui, "Accent");
+    *dirty |= accent_picker(ui, &mut settings.accent);
+
+    widgets::section(ui, "Size");
+    *dirty |= widgets::tabs(
+        ui,
+        &mut settings.scale,
+        &SCALES.map(|s| (s, scale_label(s))),
+    );
+    widgets::caption(
+        ui,
+        &format!(
+            "Scales text and controls. {} + and − zoom for now without changing it.",
+            crate::ui_state::MOD
+        ),
+    );
+    *dirty |= ui
+        .checkbox(&mut settings.reduce_motion, "Reduce motion")
+        .changed();
+}
+
+/// Which lines of work show in the sidebar; shared with the setup assistant.
+pub fn areas_form(ui: &mut egui::Ui, settings: &mut Settings, dirty: &mut bool) {
+    widgets::section(ui, "Areas");
+    ui.horizontal_wrapped(|ui| {
+        for area in Area::ALL {
+            *dirty |= ui
+                .checkbox(settings.areas.get_mut(area), area.label())
+                .changed();
+        }
+    });
+    widgets::caption(
+        ui,
+        "Hides the matching screens from the sidebar. Their data and shortcuts stay.",
+    );
 }
 
 /// The sizes offered; they sit inside [`SCALE_RANGE`].

@@ -27,6 +27,8 @@ pub struct Launch {
     pub view: Option<String>,
     pub theme: Option<ThemeChoice>,
     pub size: Option<[f32; 2]>,
+    /// Debug: show the setup assistant at this 1-based step, saving nothing in `--demo`.
+    pub wizard: Option<usize>,
 }
 
 pub const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
@@ -54,6 +56,10 @@ impl Severo {
         if let Some(view) = launch.view.as_deref().and_then(View::from_key) {
             app.state.view = view;
         }
+        app.start_wizard_if_first_run();
+        if let Some(step) = launch.wizard {
+            app.state.wizard = Some(crate::wizard::State::at(step.saturating_sub(1)));
+        }
         theme::apply(&cc.egui_ctx, &app.session.lab.settings);
         app.applied_look = Some(app.session.lab.settings.clone());
         app.snapshot = launch.snapshot.map(Snapshot::new);
@@ -71,6 +77,12 @@ impl Severo {
             quit_unsaved: false,
             snapshot: None,
             resize: None,
+        }
+    }
+
+    pub(crate) fn start_wizard_if_first_run(&mut self) {
+        if self.session.first_run {
+            self.state.wizard = Some(crate::wizard::State::default());
         }
     }
 
@@ -205,9 +217,12 @@ impl Severo {
                     widgets::small(ui, lab, p.muted);
 
                     ui.add_space(theme::SP_MD);
-                    egui::MenuBar::new().ui(ui, |ui| {
-                        self.menus(ui);
-                    });
+                    // The setup assistant is modal: no menu can change data under it.
+                    if self.state.wizard.is_none() {
+                        egui::MenuBar::new().ui(ui, |ui| {
+                            self.menus(ui);
+                        });
+                    }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         window::buttons(ui);
@@ -697,12 +712,20 @@ impl Severo {
         self.ensure_theme(ui.ctx());
         self.ensure_title(ui.ctx());
         self.tick_timers();
-        self.handle_shortcuts(ui);
+        let setting_up = self.state.wizard.is_some();
+        if !setting_up {
+            self.handle_shortcuts(ui);
+        }
 
         self.top_bar(ui);
         self.load_error_banner(ui);
-        self.nav(ui);
-        let request = self.central(ui);
+        let mut request = None;
+        if setting_up {
+            crate::wizard::show(ui, &mut self.session, &mut self.state.wizard);
+        } else {
+            self.nav(ui);
+            request = self.central(ui);
+        }
         self.resize_edges(ui);
         self.toast(ui.ctx());
         self.modals(ui.ctx());
