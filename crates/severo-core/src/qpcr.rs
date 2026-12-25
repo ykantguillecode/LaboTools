@@ -631,6 +631,33 @@ pub fn parse_ct_table(text: &str, format: PlateFormat) -> ParsedCt {
     out
 }
 
+/// Writes the planned wells over the plate; wells elsewhere stay as they are.
+pub fn apply_layout(plate: &mut Plate, wells: Vec<Well>) {
+    plate
+        .wells
+        .retain(|w| !wells.iter().any(|n| n.pos() == w.pos()));
+    plate.wells.extend(wells);
+    plate.wells.sort_by_key(Well::pos);
+}
+
+/// Sets the Ct of the wells in `parsed` and nothing else (an "Undetermined"
+/// row clears it). Returns the applied count and the positions that have no
+/// sample, which are left alone.
+pub fn apply_ct(plate: &mut Plate, parsed: &ParsedCt) -> (usize, Vec<Pos>) {
+    let mut applied = 0;
+    let mut unassigned = Vec::new();
+    for &(pos, ct) in &parsed.rows {
+        match plate.wells.iter_mut().find(|w| w.pos() == pos) {
+            Some(w) => {
+                w.ct = ct;
+                applied += 1;
+            }
+            None => unassigned.push(pos),
+        }
+    }
+    (applied, unassigned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -906,5 +933,17 @@ mod tests {
         let csv = parse_ct_table("Well,Ct\nA1,19.25", PlateFormat::W96);
         assert_eq!(csv.rows, [((0, 0), Some(19.25))]);
         assert!(p.rejected.len() >= 3, "{:?}", p.rejected);
+    }
+
+    #[test]
+    fn applying_ct_touches_only_the_pasted_wells() {
+        let mut p = plate(
+            vec![well("a", "", "T", 20.0), well("b", "", "T", 21.0)],
+            vec![],
+        );
+        let parsed = parse_ct_table("A2\tUndetermined\nA5\t30\n", p.format);
+        let (applied, unassigned) = apply_ct(&mut p, &parsed);
+        assert_eq!((applied, unassigned), (1, vec![(0, 4)]));
+        assert_eq!((p.wells[0].ct, p.wells[1].ct), (Some(20.0), None));
     }
 }

@@ -3,7 +3,7 @@
 pub use severo_core::inventory::model;
 
 use crate::format::{format_quantity, short_date, today};
-use crate::inventory::model::Reagent;
+use crate::inventory::model::{Antibody, AntibodyRole, Reagent};
 use crate::lab::{Id, Lab};
 use crate::theme::{self, SP_SM, Tone};
 use crate::ui_state::{UiState, View};
@@ -16,6 +16,7 @@ pub enum InventoryFilter {
     All,
     Low,
     Expiring,
+    Antibodies,
 }
 
 /// Never saved.
@@ -53,6 +54,75 @@ pub fn create(lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     *dirty = true;
 }
 
+/// Western blot details, folded away until the reagent is an antibody.
+fn antibody_fields(ui: &mut egui::Ui, reagent: &mut Reagent) -> bool {
+    let mut changed = false;
+    let id = reagent.id;
+    ui.add_space(SP_SM);
+    egui::CollapsingHeader::new("Antibody")
+        .id_salt(("reagent-antibody", id))
+        .show(ui, |ui| {
+            let mut is_antibody = reagent.antibody.is_some();
+            if ui
+                .checkbox(&mut is_antibody, "This reagent is an antibody")
+                .changed()
+            {
+                reagent.antibody = is_antibody.then(Antibody::default);
+                changed = true;
+            }
+            let Some(a) = reagent.antibody.as_mut() else {
+                return;
+            };
+            changed |= widgets::combo(
+                ui,
+                "Role",
+                ("antibody-role", id),
+                &mut a.role,
+                &[
+                    (AntibodyRole::Primary, "Primary"),
+                    (AntibodyRole::Secondary, "Secondary"),
+                ],
+            );
+            let target = if a.role == AntibodyRole::Primary {
+                "Target protein"
+            } else {
+                "Recognises (species)"
+            };
+            changed |= labelled_text(ui, target, &mut a.target);
+            changed |= widgets::pair(
+                ui,
+                |ui| labelled_text(ui, "Host species", &mut a.host),
+                |ui| labelled_text(ui, "Conjugate", &mut a.conjugate),
+            );
+            widgets::caption(ui, "Recommended dilution (1 : N)");
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut a.dilution)
+                        .range(0.0..=1_000_000.0)
+                        .speed(10.0)
+                        .max_decimals(0)
+                        .prefix("1 : "),
+                )
+                .changed();
+        });
+    changed
+}
+
+/// A text field whose caption names it for assistive tools.
+fn labelled_text(ui: &mut egui::Ui, label: &str, value: &mut String) -> bool {
+    let caption = widgets::small(ui, label, theme::palette(ui).muted);
+    let changed = ui
+        .add(
+            egui::TextEdit::singleline(value)
+                .desired_width(f32::INFINITY)
+                .hint_text("—"),
+        )
+        .labelled_by(caption.id)
+        .changed();
+    ui.add_space(SP_SM);
+    changed
+}
+
 pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     widgets::ensure_selected(
         &mut st.inventory.selected,
@@ -74,6 +144,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                     (InventoryFilter::All, "All"),
                     (InventoryFilter::Low, "Low stock"),
                     (InventoryFilter::Expiring, "Expiring"),
+                    (InventoryFilter::Antibodies, "Antibodies"),
                 ],
             );
             ui.add_space(SP_SM);
@@ -86,8 +157,12 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                     InventoryFilter::All => true,
                     InventoryFilter::Low => r.is_low(),
                     InventoryFilter::Expiring => r.expires_soon(),
+                    InventoryFilter::Antibodies => r.antibody.is_some(),
                 })
-                .filter(|r| needle.matches(&[&r.name, &r.vendor, &r.lot, &r.location]))
+                .filter(|r| {
+                    let target = r.antibody.as_ref().map_or("", |a| a.target.as_str());
+                    needle.matches(&[&r.name, &r.vendor, &r.lot, &r.location, target])
+                })
                 .collect();
             reagents.sort_by_key(|r| r.name.to_lowercase());
 
@@ -287,6 +362,8 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         if ui.button("Copy location").clicked() {
             ui.ctx().copy_text(reagent.location.clone());
         }
+
+        *dirty |= antibody_fields(ui, reagent);
 
         widgets::section(ui, "Notes");
         *dirty |= widgets::multiline(ui, "Handling and opening date", &mut reagent.notes, 4);

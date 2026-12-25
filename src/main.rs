@@ -21,7 +21,7 @@ mod wizard;
 use std::path::PathBuf;
 
 use severo_core::{demo, format, lab, storage};
-use severo_ui::{motion, snapshot, theme, widgets, window};
+use severo_ui::{chart, motion, snapshot, theme, widgets, window};
 
 use lab::ThemeChoice;
 
@@ -33,6 +33,7 @@ fn main() -> eframe::Result {
         match arg.as_str() {
             "--demo" => launch.demo = true,
             "--snapshot" => launch.snapshot = args.next().map(PathBuf::from),
+            "--wizard" => launch.wizard = args.next().and_then(|v| v.parse().ok()),
             "--view" => launch.view = args.next(),
             "--size" => {
                 launch.size = args.next().and_then(|value| {
@@ -54,6 +55,7 @@ fn main() -> eframe::Result {
                      Development flags:\n  \
                      --demo              open the example lab without touching your data\n  \
                      --snapshot PATH     render one frame to PATH and exit\n  \
+                     --wizard N          show setup assistant step N (1-4); use with --demo\n  \
                      --view NAME         today, notebook, protocols, plates, blots, culture, inventory, stocks, timers, calculators, settings\n  \
                      --theme NAME        light, dark or system\n  \
                      --size WxH          window size, e.g. 1000x700\n"
