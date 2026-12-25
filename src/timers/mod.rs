@@ -1,6 +1,6 @@
 //! Bench timers that keep running while you do something else.
 
-pub mod model;
+pub use severo_core::timers::model;
 
 use chrono::Local;
 use egui::RichText;

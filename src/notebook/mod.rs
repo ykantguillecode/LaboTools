@@ -1,6 +1,6 @@
 //! Lab notebook: dated entries with status, tags and an optional protocol link.
 
-pub mod model;
+pub use severo_core::notebook::model;
 
 use crate::format::short_date;
 use crate::lab::{Id, Lab};

@@ -1,0 +1,13 @@
+//! The lab's data and storage, free of any UI.
+
+pub mod culture;
+pub mod demo;
+pub mod format;
+pub mod inventory;
+pub mod lab;
+pub mod notebook;
+pub mod plates;
+pub mod protocols;
+pub mod stocks;
+pub mod storage;
+pub mod timers;

@@ -3,7 +3,12 @@ name = "severo"
 version = "0.1.0-beta.2"
 edition = "2024"
 
+[workspace]
+members = ["crates/*"]
+
 [dependencies]
+severo-core = { path = "crates/severo-core" }
+severo-ui = { path = "crates/severo-ui" }
 chrono = { version = "0.4.45", features = ["serde"] }
 eframe = "0.37.0"
 egui = "0.37.0"

@@ -1,6 +1,6 @@
 //! Reagent inventory: lots, locations, expiry and low-stock thresholds.
 
-pub mod model;
+pub use severo_core::inventory::model;
 
 use crate::format::{format_quantity, short_date, today};
 use crate::inventory::model::Reagent;

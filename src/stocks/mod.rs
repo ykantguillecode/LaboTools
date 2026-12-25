@@ -1,6 +1,6 @@
 //! Plasmids, strains, viruses and frozen cell lines.
 
-pub mod model;
+pub use severo_core::stocks::model;
 
 use crate::lab::{Id, Lab};
 use crate::stocks::model::{Stock, StockKind};

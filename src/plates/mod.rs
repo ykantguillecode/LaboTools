@@ -2,7 +2,7 @@
 
 mod colours;
 mod editor;
-pub mod model;
+pub use severo_core::plates::model;
 
 use crate::widgets::Needle;
 use egui::{Layout, Margin, Ui};

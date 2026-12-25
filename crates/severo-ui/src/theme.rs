@@ -131,9 +131,9 @@ pub const NARROW: f32 = 520.0;
 pub const RADIUS: CornerRadius = CornerRadius::same(4);
 
 // Inter is bundled (assets/fonts, OFL) so the app looks the same on every machine.
-const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
-const INTER_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.ttf");
-const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
+const INTER_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
+const INTER_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/Inter-Medium.ttf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");
 
 /// Headings, the wordmark and record titles: Inter SemiBold.
 pub const DISPLAY_FAMILY: &str = "Inter Display";

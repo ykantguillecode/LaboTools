@@ -2923,6 +2923,27 @@ dependencies = [
  "image",
  "serde",
  "serde_json",
+ "severo-core",
+ "severo-ui",
+]
+
+[[package]]
+name = "severo-core"
+version = "0.1.0-beta.2"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "severo-ui"
+version = "0.1.0-beta.2"
+dependencies = [
+ "chrono",
+ "egui",
+ "image",
+ "severo-core",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 //! Procedure library with timed, checkable runs.
 
-pub mod model;
+pub use severo_core::protocols::model;
 
 use crate::widgets::{Needle, RowAction};
 use chrono::Local;

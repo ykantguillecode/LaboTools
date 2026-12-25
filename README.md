@@ -67,9 +67,9 @@ cargo run -- --demo     # example lab; your data is not touched
 Before sending a change:
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
 The code is organised by feature: each folder in `src/` holds that feature's data, rules and screen. Packaging scripts are in `packaging/`; pushing a `v<version>` tag builds and publishes a release.

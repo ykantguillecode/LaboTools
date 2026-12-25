@@ -2,7 +2,7 @@
 
 mod frozen;
 mod growing;
-pub mod model;
+pub use severo_core::culture::model;
 
 use chrono::Local;
 use egui::Ui;

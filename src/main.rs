@@ -2,27 +2,24 @@ mod app;
 mod calculators;
 mod culture;
 mod dashboard;
-mod demo;
-mod format;
 mod inventory;
-mod lab;
 mod notebook;
 mod plates;
 mod protocols;
 mod session;
 mod settings;
-mod snapshot;
 mod stocks;
-mod storage;
 #[cfg(test)]
 mod test_window;
-mod theme;
 mod timers;
 mod ui_state;
-mod widgets;
-mod window;
+#[cfg(test)]
+mod window_tests;
 
 use std::path::PathBuf;
+
+use severo_core::{demo, format, lab, storage};
+use severo_ui::{snapshot, theme, widgets, window};
 
 use lab::ThemeChoice;
 
