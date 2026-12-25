@@ -23,17 +23,19 @@ const INSPECTOR_WIDTH: f32 = 220.0;
 pub struct State {
     selected: Option<Id>,
     editor: PlateUi,
+    qpcr: qpcr::QpcrUi,
     confirm_delete: Option<Id>,
 }
 
 impl State {
     pub fn modal_open(&self) -> bool {
-        self.confirm_delete.is_some() || self.editor.confirm_clear
+        self.confirm_delete.is_some() || self.editor.confirm_clear || self.qpcr.modal_open()
     }
 
     pub fn clear_selection(&mut self) {
         self.selected = None;
         self.editor = PlateUi::default();
+        self.qpcr = qpcr::QpcrUi::default();
         self.confirm_delete = None;
     }
 }
@@ -44,9 +46,14 @@ pub fn open(st: &mut UiState, id: Id) {
 }
 
 pub fn create(lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+    add(lab, st, dirty, None);
+}
+
+fn add(lab: &mut Lab, st: &mut UiState, dirty: &mut bool, qpcr: Option<model::Qpcr>) {
     let id = lab.new_id();
     lab.plates.push(Plate {
         id,
+        qpcr,
         ..Plate::default()
     });
     open(st, id);
@@ -100,10 +107,13 @@ pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
 
 fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     let mut new_clicked = false;
+    let mut new_qpcr = false;
     widgets::list_panel(ui, "plate-list").show(ui, |ui| {
         let p = theme::palette(ui);
         new_clicked = widgets::list_header(ui, "Plates", false);
         widgets::search(ui, &mut st.search, "Search plates, samples");
+        ui.add_space(SP_SM);
+        new_qpcr = ui.button("New qPCR plate").clicked();
         ui.add_space(SP_SM);
 
         let needle = Needle::new(&st.search);
@@ -127,7 +137,12 @@ fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
                     widgets::caption(ui, "No plate matches this search.");
                 }
                 for plate in plates {
-                    let meta = format!("{} · {}", plate.format.label(), short_date(plate.date));
+                    let kind = if plate.qpcr.is_some() { "qPCR · " } else { "" };
+                    let meta = format!(
+                        "{kind}{} · {}",
+                        plate.format.label(),
+                        short_date(plate.date)
+                    );
                     let used = plate.wells.len().to_string();
                     if widgets::list_item(
                         ui,
@@ -146,6 +161,8 @@ fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     });
     if new_clicked {
         create(lab, st, dirty);
+    } else if new_qpcr {
+        add(lab, st, dirty, Some(model::Qpcr::default()));
     }
 }
 
@@ -176,6 +193,14 @@ fn detail(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty: &mu
         ui.add_space(SP_LG);
         ui.set_max_width(ui.available_width().min(360.0));
         inspector(ui, &mut lab.plates[index], st, dirty);
+    }
+    if lab.plates[index].qpcr.is_some() {
+        ui.add_space(SP_LG);
+        // A child Ui: a form and a chart read badly stretched across a wide window.
+        ui.vertical(|ui| {
+            ui.set_max_width(ui.available_width().min(640.0));
+            qpcr::show(ui, &mut lab.plates[index], &mut st.plates.qpcr, dirty);
+        });
     }
 }
 

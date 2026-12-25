@@ -21,7 +21,7 @@ mod wizard;
 use std::path::PathBuf;
 
 use severo_core::{demo, format, lab, storage};
-use severo_ui::{motion, snapshot, theme, widgets, window};
+use severo_ui::{chart, motion, snapshot, theme, widgets, window};
 
 use lab::ThemeChoice;
 
