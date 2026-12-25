@@ -176,6 +176,8 @@ pub struct UiState {
     pub toast: Option<(String, Instant)>,
     pub sidebar_hidden: bool,
     pub dialog: Option<AppDialog>,
+    /// The first-run assistant, while it is up.
+    pub wizard: Option<crate::wizard::State>,
     pub notebook: notebook::State,
     pub protocols: protocols::State,
     pub culture: culture::State,
