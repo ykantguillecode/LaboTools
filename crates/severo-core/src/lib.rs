@@ -1,7 +1,9 @@
 //! The lab's data and storage, free of any UI.
 
+pub mod attachments;
 pub mod blots;
 pub mod culture;
+pub mod day;
 pub mod demo;
 pub mod format;
 pub mod inventory;

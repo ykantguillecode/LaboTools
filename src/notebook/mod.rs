@@ -2,14 +2,18 @@
 
 pub use severo_core::notebook::model;
 
+mod attach;
+
+use std::path::Path;
+
 use crate::format::short_date;
 use crate::lab::{Id, Lab};
 use crate::notebook::model::{Note, NoteStatus};
-use crate::plates;
 use crate::theme::{self, SP_SM, Tone};
 use crate::ui_state::{UiState, View};
 use crate::widgets;
 use crate::widgets::{Needle, RowAction};
+use crate::{blots, plates};
 
 fn status_tone(status: NoteStatus) -> Tone {
     match status {
@@ -26,11 +30,12 @@ pub struct State {
     selected: Option<Id>,
     status: Option<NoteStatus>,
     confirm_delete: Option<Id>,
+    attach: attach::State,
 }
 
 impl State {
     pub fn modal_open(&self) -> bool {
-        self.confirm_delete.is_some()
+        self.confirm_delete.is_some() || self.attach.modal_open()
     }
 
     pub fn clear_selection(&mut self) {
@@ -62,7 +67,52 @@ pub fn create(lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     *dirty = true;
 }
 
-pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+/// A record an entry can start, already linked to it.
+#[derive(Clone, Copy)]
+pub enum Record {
+    Plate,
+    QpcrPlate,
+    Blot,
+}
+
+impl Record {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Plate => "New plate",
+            Self::QpcrPlate => "New qPCR plate",
+            Self::Blot => "New blot",
+        }
+    }
+
+    pub fn create(self, lab: &mut Lab, st: &mut UiState, dirty: &mut bool, note: Id) {
+        match self {
+            Self::Plate => plates::add(lab, st, dirty, None),
+            Self::QpcrPlate => plates::add(lab, st, dirty, Some(Default::default())),
+            Self::Blot => blots::create(lab, st, dirty),
+        }
+        match self {
+            Self::Plate | Self::QpcrPlate => {
+                if let Some(p) = lab.plates.last_mut() {
+                    p.note_id = Some(note);
+                }
+            }
+            Self::Blot => {
+                if let Some(b) = lab.blots.last_mut() {
+                    b.note_id = Some(note);
+                }
+            }
+        }
+    }
+}
+
+pub fn show(
+    ui: &mut egui::Ui,
+    lab: &mut Lab,
+    st: &mut UiState,
+    dirty: &mut bool,
+    store: Option<&Path>,
+) {
+    attach::collect(lab, st, store, dirty);
     widgets::ensure_selected(
         &mut st.notebook.selected,
         |id| lab.notebook.iter().any(|n| n.id == id),
@@ -190,7 +240,15 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         .filter(|p| p.note_id == Some(id))
         .map(|p| (p.id, p.display_name().to_owned()))
         .collect();
+    let blots: Vec<(u64, String)> = lab
+        .blots
+        .iter()
+        .filter(|b| b.note_id == Some(id))
+        .map(|b| (b.id, b.display_name().to_owned()))
+        .collect();
     let mut open_plate = None;
+    let mut open_blot = None;
+    let mut new_record = None;
 
     let focus = st.take_focus(id);
 
@@ -241,17 +299,33 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         );
         *dirty |= widgets::text(ui, "Tags, comma separated", &mut note.tags);
 
-        if !plates.is_empty() {
+        if !plates.is_empty() || !blots.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                widgets::caption(ui, "Plates:");
+                widgets::caption(ui, "Linked:");
                 for (plate, name) in &plates {
                     if ui.link(name).clicked() {
                         open_plate = Some(*plate);
                     }
                 }
+                for (blot, name) in &blots {
+                    if ui.link(name).clicked() {
+                        open_blot = Some(*blot);
+                    }
+                }
             });
             ui.add_space(SP_SM);
         }
+        ui.horizontal_wrapped(|ui| {
+            for kind in [Record::Plate, Record::QpcrPlate, Record::Blot] {
+                if ui
+                    .add(egui::Button::new(kind.label()).min_size(egui::vec2(0.0, 28.0)))
+                    .clicked()
+                {
+                    new_record = Some(kind);
+                }
+            }
+        });
+        ui.add_space(SP_SM);
 
         widgets::small(ui, "Notes", theme::palette(ui).muted);
         *dirty |= ui
@@ -262,10 +336,17 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
                     .hint_text("Conditions, observations, numbers, what you will do next…"),
             )
             .changed();
+        *dirty |= attach::section(ui, note, st, store);
     });
 
     if let Some(plate) = open_plate {
         plates::open(st, plate);
+    }
+    if let Some(blot) = open_blot {
+        blots::open(st, blot);
+    }
+    if let Some(kind) = new_record {
+        kind.create(lab, st, dirty, id);
     }
 
     if let Some(delete_id) = st.notebook.confirm_delete

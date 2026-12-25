@@ -49,7 +49,7 @@ pub fn create(lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     add(lab, st, dirty, None);
 }
 
-fn add(lab: &mut Lab, st: &mut UiState, dirty: &mut bool, qpcr: Option<model::Qpcr>) {
+pub(crate) fn add(lab: &mut Lab, st: &mut UiState, dirty: &mut bool, qpcr: Option<model::Qpcr>) {
     let id = lab.new_id();
     lab.plates.push(Plate {
         id,

@@ -172,6 +172,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
     let mut remove_step = None;
     let mut timer_request = None;
     let mut changed = false;
+    let mut finished = None;
     let focus = st.take_focus(id);
     let editing = st.protocols.editing_steps == Some(id);
     let mut toggle_editing = false;
@@ -223,7 +224,11 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
         changed |= widgets::multiline(ui, "Description", &mut protocol.description, 3);
 
         if protocol.run.is_some() {
-            let (edited, timer) = run_panel(ui, protocol);
+            let started = protocol.run.as_ref().map(|r| r.started);
+            let (edited, timer, completed) = run_panel(ui, protocol);
+            if completed {
+                finished = started;
+            }
             changed |= edited;
             timer_request = timer;
         }
@@ -332,6 +337,13 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             *dirty = true;
         }
     }
+    // Stopping a run leaves no entry; only finishing it does.
+    if let Some(started) = finished
+        && lab.record_protocol_run(id, started, Local::now()).is_some()
+    {
+        st.notify("Entry added to the notebook");
+        *dirty = true;
+    }
     if let Some((label, secs)) = timer_request {
         timers::start(lab, label, secs, Local::now());
         st.view = View::Timers;
@@ -383,10 +395,11 @@ fn marker(ui: &mut Ui, index: usize, completed: bool, current: bool) {
     }
 }
 
-/// The run in progress. Returns whether it changed the protocol, and the step
-/// timer asked for.
-fn run_panel(ui: &mut Ui, protocol: &mut Protocol) -> (bool, Option<(String, u32)>) {
+/// The run in progress. Returns whether it changed the protocol, the step
+/// timer asked for, and whether the last step was just finished.
+fn run_panel(ui: &mut Ui, protocol: &mut Protocol) -> (bool, Option<(String, u32)>, bool) {
     let mut changed = false;
+    let mut completed = false;
     let mut timer_request = None;
     let p = theme::palette(ui);
     let now = Local::now();
@@ -443,6 +456,7 @@ fn run_panel(ui: &mut Ui, protocol: &mut Protocol) -> (bool, Option<(String, u32
         if widgets::primary_button(ui, if last { "Finish protocol" } else { "Next step" }).clicked()
         {
             protocol.advance_run(now);
+            completed = protocol.run.is_none();
             changed = true;
         }
         if ui.button("Start step timer").clicked() && step_minutes > 0 {
@@ -456,5 +470,5 @@ fn run_panel(ui: &mut Ui, protocol: &mut Protocol) -> (bool, Option<(String, u32
 
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(1000));
-    (changed, timer_request)
+    (changed, timer_request, completed)
 }
