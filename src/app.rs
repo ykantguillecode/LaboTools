@@ -572,11 +572,15 @@ impl Severo {
                     ui.set_opacity(motion::fade_in(ui.ctx(), st.view_epoch));
                 }
                 let path = self.session.path().to_path_buf();
+                let store = self
+                    .session
+                    .writable()
+                    .then(|| severo_core::attachments::dir(&path));
                 let lab = &mut self.session.lab;
                 let dirty = &mut self.session.dirty;
                 match st.view {
                     View::Overview => dashboard::show(ui, lab, st, dirty),
-                    View::Notebook => notebook::show(ui, lab, st, dirty),
+                    View::Notebook => notebook::show(ui, lab, st, dirty, store.as_deref()),
                     View::Protocols => protocols::show(ui, lab, st, dirty),
                     View::Plates => plates::show(ui, lab, st, dirty),
                     View::Blots => blots::show(ui, lab, st, dirty),

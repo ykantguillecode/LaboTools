@@ -178,6 +178,7 @@ pub struct UiState {
     pub dialog: Option<AppDialog>,
     /// The first-run assistant, while it is up.
     pub wizard: Option<crate::wizard::State>,
+    pub today: crate::dashboard::State,
     pub notebook: notebook::State,
     pub protocols: protocols::State,
     pub culture: culture::State,
