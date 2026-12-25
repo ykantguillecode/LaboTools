@@ -9,6 +9,7 @@ pub mod lab;
 pub mod notebook;
 pub mod plates;
 pub mod protocols;
+pub mod qpcr;
 pub mod stocks;
 pub mod storage;
 pub mod timers;
