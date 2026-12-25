@@ -137,7 +137,7 @@ pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     widgets::page(ui, 1120.0, |ui| {
         let alerts = collect_alerts(lab);
         let subtitle = format!("{} · {}", weekday_name(today()), format_date(today()));
-        widgets::page_header(ui, "Overview", &subtitle, |ui| {
+        widgets::page_header(ui, "Today", &subtitle, |ui| {
             if widgets::primary_button(ui, "New entry").clicked() {
                 notebook::create(lab, st, dirty);
             }

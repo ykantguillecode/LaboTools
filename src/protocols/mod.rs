@@ -410,6 +410,11 @@ fn run_panel(ui: &mut Ui, protocol: &mut Protocol) -> (bool, Option<(String, u32
             format_duration(elapsed_total)
         ),
     );
+    widgets::progress(
+        ui,
+        ("run", protocol.id),
+        protocol.run.as_ref().map_or(0.0, |r| r.step as f32) / step_count.max(1) as f32,
+    );
     ui.label(
         RichText::new(or_unnamed(&step_title, "Untitled step")).font(theme::display(T_SECTION)),
     );
