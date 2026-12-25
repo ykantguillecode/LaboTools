@@ -196,7 +196,11 @@ fn detail(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty: &mu
     }
     if lab.plates[index].qpcr.is_some() {
         ui.add_space(SP_LG);
-        qpcr::show(ui, &mut lab.plates[index], &mut st.plates.qpcr, dirty);
+        // A child Ui: a form and a chart read badly stretched across a wide window.
+        ui.vertical(|ui| {
+            ui.set_max_width(ui.available_width().min(640.0));
+            qpcr::show(ui, &mut lab.plates[index], &mut st.plates.qpcr, dirty);
+        });
     }
 }
 

@@ -545,11 +545,11 @@ mod tests {
     use crate::ui_state::View;
     use egui::accesskit::Role;
     use egui::vec2;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     use severo_core::qpcr::analyse;
 
     fn open(tag: &str) -> H<'static> {
-        let mut h = open_sized(scratch(tag), vec2(1400.0, 1000.0));
+        let mut h = open_sized(scratch(tag), vec2(1400.0, 2400.0));
         h.state_mut().session.lab = Lab::default();
         h.state_mut().state.view = View::Plates;
         h.run_steps(4);
