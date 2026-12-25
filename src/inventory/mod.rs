@@ -63,7 +63,10 @@ fn antibody_fields(ui: &mut egui::Ui, reagent: &mut Reagent) -> bool {
         .id_salt(("reagent-antibody", id))
         .show(ui, |ui| {
             let mut is_antibody = reagent.antibody.is_some();
-            if ui.checkbox(&mut is_antibody, "This reagent is an antibody").changed() {
+            if ui
+                .checkbox(&mut is_antibody, "This reagent is an antibody")
+                .changed()
+            {
                 reagent.antibody = is_antibody.then(Antibody::default);
                 changed = true;
             }

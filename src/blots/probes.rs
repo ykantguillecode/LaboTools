@@ -2,10 +2,10 @@
 
 use egui::{RichText, Ui};
 
+use super::State;
 use super::calc::{self, AntibodyUse};
 use super::form::{field, number, tag};
 use super::model::{Blot, Probe};
-use super::State;
 use crate::inventory::model::{AntibodyRole, Reagent};
 use crate::theme::{self, SP_SM, SP_XS};
 use crate::widgets;
@@ -68,7 +68,13 @@ pub(super) fn show(
                 usage(ui, a, probe.volume_ml);
             }
             ui.add_space(SP_XS);
-            *dirty |= number(ui, "Incubation volume", &mut probe.volume_ml, 0.0..=200.0, " mL");
+            *dirty |= number(
+                ui,
+                "Incubation volume",
+                &mut probe.volume_ml,
+                0.0..=200.0,
+                " mL",
+            );
         });
         ui.add_space(SP_SM);
     }
@@ -93,7 +99,11 @@ fn antibody(
         .filter(|r| r.antibody.as_ref().is_some_and(|a| a.role == role))
         .collect();
     let mut changed = false;
-    let title = if role == AntibodyRole::Primary { "Primary antibody" } else { "Secondary antibody" };
+    let title = if role == AntibodyRole::Primary {
+        "Primary antibody"
+    } else {
+        "Secondary antibody"
+    };
     let before = *slot;
     changed |= field(ui, title, |ui| {
         let current = slot
@@ -127,7 +137,12 @@ fn antibody(
     ui.horizontal(|ui| {
         widgets::caption(ui, "Dilution 1 :");
         changed |= ui
-            .add(egui::DragValue::new(dilution).range(0.0..=1_000_000.0).speed(10.0).max_decimals(0))
+            .add(
+                egui::DragValue::new(dilution)
+                    .range(0.0..=1_000_000.0)
+                    .speed(10.0)
+                    .max_decimals(0),
+            )
             .labelled_by(tag_id)
             .changed();
     });
@@ -147,7 +162,12 @@ fn antibody_label(r: &Reagent) -> String {
 fn usage(ui: &mut Ui, a: &AntibodyUse, volume_ml: f64) {
     let p = theme::palette(ui);
     let name = a.name.as_deref().unwrap_or("Removed reagent");
-    let lot = a.lot.as_deref().filter(|l| !l.is_empty()).map(|l| format!(" (lot {l})")).unwrap_or_default();
+    let lot = a
+        .lot
+        .as_deref()
+        .filter(|l| !l.is_empty())
+        .map(|l| format!(" (lot {l})"))
+        .unwrap_or_default();
     match &a.ul {
         Ok(ul) => widgets::caption(ui, &format!("{name}{lot}: {ul:.1} µL in {volume_ml} mL")),
         Err(e) => {

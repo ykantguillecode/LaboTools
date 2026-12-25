@@ -14,7 +14,11 @@ use crate::widgets;
 /// Spans no space; it only names the control for assistive tools and tests.
 pub(super) fn tag(ui: &mut Ui, name: &str) -> egui::Id {
     let rect = egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO);
-    let response = ui.interact(rect, ui.id().with(("tag", name)), egui::Sense::hover());
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(("tag", name)),
+        egui::Sense::hover(),
+    );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name));
     response.id
 }
@@ -94,7 +98,9 @@ pub(super) fn links(
                     .width(ui.available_width().max(120.0))
                     .truncate()
                     .show_ui(ui, |ui| {
-                        changed |= ui.selectable_value(&mut blot.note_id, None, "None").changed();
+                        changed |= ui
+                            .selectable_value(&mut blot.note_id, None, "None")
+                            .changed();
                         for (id, title) in notes {
                             changed |= ui
                                 .selectable_value(&mut blot.note_id, Some(*id), title)
@@ -117,7 +123,15 @@ pub(super) fn parameters(ui: &mut Ui, blot: &mut Blot, st: &mut State, dirty: &m
     *dirty |= widgets::pair(
         ui,
         |ui| number(ui, "Gel", &mut blot.gel_percent, 1.0..=30.0, " %"),
-        |ui| number(ui, "Protein per lane", &mut blot.load_ug, 0.0..=1000.0, " µg"),
+        |ui| {
+            number(
+                ui,
+                "Protein per lane",
+                &mut blot.load_ug,
+                0.0..=1000.0,
+                " µg",
+            )
+        },
     );
     *dirty |= widgets::pair(
         ui,
@@ -250,7 +264,12 @@ pub(super) fn lanes(ui: &mut Ui, blot: &mut Blot, dirty: &mut bool) {
     }
     ui.horizontal(|ui| {
         if ui.button("Add lane").clicked() {
-            let ug_per_ul = blot.lanes.iter().rev().find(|l| !l.ladder).map_or(2.0, |l| l.ug_per_ul);
+            let ug_per_ul = blot
+                .lanes
+                .iter()
+                .rev()
+                .find(|l| !l.ladder)
+                .map_or(2.0, |l| l.ug_per_ul);
             blot.lanes.push(Lane {
                 ug_per_ul,
                 ..Lane::default()

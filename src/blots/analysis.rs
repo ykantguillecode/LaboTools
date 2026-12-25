@@ -25,25 +25,45 @@ pub(super) fn show(ui: &mut Ui, blot: &mut Blot, dirty: &mut bool) {
 }
 
 fn signals(ui: &mut Ui, blot: &mut Blot, dirty: &mut bool) {
-    widgets::caption(ui, "Band signal per lane (arbitrary units; 0 means not measured)");
-    let probes: Vec<_> = blot.probes.iter().map(|p| (p.id, p.target.clone())).collect();
+    widgets::caption(
+        ui,
+        "Band signal per lane (arbitrary units; 0 means not measured)",
+    );
+    let probes: Vec<_> = blot
+        .probes
+        .iter()
+        .map(|p| (p.id, p.target.clone()))
+        .collect();
     egui::Grid::new(("signals", blot.id))
         .spacing([12.0, 6.0])
         .show(ui, |ui| {
             ui.label("");
             for (i, (_, target)) in probes.iter().enumerate() {
-                ui.label(if target.is_empty() { format!("Probe {}", i + 1) } else { target.clone() });
+                ui.label(if target.is_empty() {
+                    format!("Probe {}", i + 1)
+                } else {
+                    target.clone()
+                });
             }
             ui.end_row();
             for (i, lane) in blot.lanes.iter_mut().enumerate().filter(|(_, l)| !l.ladder) {
                 let n = i + 1;
                 let name = format!("{} {}", lane.sample, lane.condition);
-                ui.label(if name.trim().is_empty() { format!("Lane {n}") } else { name.trim().to_owned() });
+                ui.label(if name.trim().is_empty() {
+                    format!("Lane {n}")
+                } else {
+                    name.trim().to_owned()
+                });
                 for (m, (probe_id, _)) in probes.iter().enumerate() {
                     let mut value = lane.signals.get(probe_id).copied().unwrap_or(0.0);
                     let tag_id = tag(ui, &format!("Signal lane {n} probe {}", m + 1));
                     let changed = ui
-                        .add(egui::DragValue::new(&mut value).range(0.0..=1e12).speed(10.0).max_decimals(1))
+                        .add(
+                            egui::DragValue::new(&mut value)
+                                .range(0.0..=1e12)
+                                .speed(10.0)
+                                .max_decimals(1),
+                        )
                         .labelled_by(tag_id)
                         .changed();
                     if changed {
@@ -85,10 +105,17 @@ fn results(ui: &mut Ui, blot: &Blot) {
         ui.label(egui::RichText::new(&result.target).color(p.text).strong());
         widgets::caption(
             ui,
-            if folds { "Fold change over the control, after normalising to the loading control" } else { "Signal over the loading control" },
+            if folds {
+                "Fold change over the control, after normalising to the loading control"
+            } else {
+                "Signal over the loading control"
+            },
         );
         if series.is_empty() {
-            widgets::caption(ui, "Enter this probe's signals and the loading control's to see results.");
+            widgets::caption(
+                ui,
+                "Enter this probe's signals and the loading control's to see results.",
+            );
         } else {
             chart::bars(ui, ("blot-chart", blot.id, result.probe_id), &series, 160.0);
         }

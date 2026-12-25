@@ -72,7 +72,12 @@ pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     widgets::ensure_selected(
         &mut st.blots.selected,
         |id| lab.blots.iter().any(|b| b.id == id),
-        || lab.blots.iter().max_by_key(|b| (b.date, b.id)).map(|b| b.id),
+        || {
+            lab.blots
+                .iter()
+                .max_by_key(|b| (b.date, b.id))
+                .map(|b| b.id)
+        },
     );
 
     list(ui, lab, st, dirty);
@@ -142,7 +147,11 @@ fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
                 }
                 let p = theme::palette(ui);
                 for blot in blots {
-                    let meta = format!("{} · {}", short_date(blot.date), count(blot.lanes.len(), "lane"));
+                    let meta = format!(
+                        "{} · {}",
+                        short_date(blot.date),
+                        count(blot.lanes.len(), "lane")
+                    );
                     let probes = blot.probes.len().to_string();
                     let response = widgets::list_item(
                         ui,
@@ -255,7 +264,10 @@ fn confirmations(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool)
         )
     {
         if confirmed
-            && let Some(blot) = st.blots.selected.and_then(|id| lab.blots.iter_mut().find(|b| b.id == id))
+            && let Some(blot) = st
+                .blots
+                .selected
+                .and_then(|id| lab.blots.iter_mut().find(|b| b.id == id))
         {
             blot.delete_probe(probe);
             *dirty = true;
