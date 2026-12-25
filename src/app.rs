@@ -8,14 +8,17 @@ use egui::{Align, Layout, Margin, RichText, vec2};
 
 use crate::calculators::{self, CalcTab};
 use crate::format::format_time;
-use crate::lab::ThemeChoice;
+use crate::lab::{Settings, ThemeChoice};
+use crate::motion;
 use crate::session::{SaveStatus, Session};
 use crate::snapshot::Snapshot;
 use crate::theme::{self, Tone};
 use crate::ui_state::{AppDialog, MOD, Shortcut, UiState, View};
 use crate::widgets;
 use crate::window::{self, ResizeDrag};
-use crate::{culture, dashboard, inventory, notebook, plates, protocols, settings, stocks, timers};
+use crate::{
+    blots, culture, dashboard, inventory, notebook, plates, protocols, settings, stocks, timers,
+};
 
 #[derive(Default)]
 pub struct Launch {
@@ -31,7 +34,8 @@ pub const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 pub struct Severo {
     pub session: Session,
     pub state: UiState,
-    applied_theme: ThemeChoice,
+    /// The look last given to egui; `None` until the first frame applies it.
+    applied_look: Option<Settings>,
     last_title: String,
     /// Closing was stopped because the last changes could not be saved.
     close_blocked: bool,
@@ -50,19 +54,18 @@ impl Severo {
         if let Some(view) = launch.view.as_deref().and_then(View::from_key) {
             app.state.view = view;
         }
-        theme::apply(&cc.egui_ctx, app.session.lab.settings.theme);
-        app.applied_theme = app.session.lab.settings.theme;
+        theme::apply(&cc.egui_ctx, &app.session.lab.settings);
+        app.applied_look = Some(app.session.lab.settings.clone());
         app.snapshot = launch.snapshot.map(Snapshot::new);
         app
     }
 
     fn open(path: PathBuf, legacy: Option<&Path>, demo: bool) -> Self {
         let session = Session::open(path, legacy, demo);
-        let applied_theme = session.lab.settings.theme;
         Self {
             session,
             state: UiState::default(),
-            applied_theme,
+            applied_look: None,
             last_title: String::new(),
             close_blocked: false,
             quit_unsaved: false,
@@ -77,9 +80,10 @@ impl Severo {
     }
 
     fn ensure_theme(&mut self, ctx: &egui::Context) {
-        if self.session.lab.settings.theme != self.applied_theme {
-            theme::apply(ctx, self.session.lab.settings.theme);
-            self.applied_theme = self.session.lab.settings.theme;
+        let wanted = &self.session.lab.settings;
+        if self.applied_look.as_ref() != Some(wanted) {
+            theme::apply(ctx, wanted);
+            self.applied_look = Some(wanted.clone());
         }
     }
 
@@ -155,7 +159,7 @@ impl Severo {
         if !self.state.modal_open() {
             // Settings has its own shortcut, above, which works over dialogs.
             for view in View::all().filter(|v| *v != View::Settings) {
-                if view.shortcut().pressed(ui) {
+                if view.shortcut().is_some_and(|s| s.pressed(ui)) {
                     self.state.view = view;
                 }
             }
@@ -364,7 +368,11 @@ impl Severo {
         ui.menu_button("View", |ui| {
             ui.set_min_width(220.0);
             for view in View::all() {
-                if Self::menu_item(ui, view.label(), Some(&view.shortcut().hint())) {
+                if Self::menu_item(
+                    ui,
+                    view.label(),
+                    view.shortcut().map(Shortcut::hint).as_deref(),
+                ) {
                     self.state.view = view;
                     ui.close();
                 }
@@ -421,6 +429,8 @@ impl Severo {
         });
     }
 
+    /// The sidebar, which slides away and back. Hiding an area only drops its
+    /// entries here: its screens, data and shortcuts stay.
     fn nav(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui);
         let needs_passage = self.session.lab.needs_passage();
@@ -432,12 +442,14 @@ impl Severo {
             .iter()
             .filter(|t| t.unseen())
             .count();
+        let areas = self.session.lab.settings.areas;
         let width = if ui.ctx().content_rect().width() < theme::COMPACT_BELOW {
             168.0
         } else {
             200.0
         };
 
+        let mut expanded = !self.state.sidebar_hidden;
         egui::Panel::left("nav")
             .resizable(false)
             .exact_size(width)
@@ -446,21 +458,32 @@ impl Severo {
                     .fill(p.panel)
                     .inner_margin(Margin::symmetric(8, 8)),
             )
-            .show(ui, |ui| {
+            .show_collapsible(ui, &mut expanded, |ui| {
                 ui.spacing_mut().item_spacing.y = theme::SP_XS / 2.0;
                 let mut chosen = None;
                 let mut item = |ui: &mut egui::Ui, view: View, alerts: usize| {
-                    if widgets::nav_item(ui, view.label(), alerts, self.state.view == view)
-                        .on_hover_text(view.shortcut().hint())
-                        .clicked()
-                    {
+                    let response =
+                        widgets::nav_item(ui, view.label(), alerts, self.state.view == view);
+                    let response = match view.shortcut() {
+                        Some(shortcut) => response.on_hover_text(shortcut.hint()),
+                        None => response,
+                    };
+                    if response.clicked() {
                         chosen = Some(view);
                     }
                 };
                 for (title, views) in View::SECTIONS {
+                    let shown: Vec<View> = views
+                        .iter()
+                        .copied()
+                        .filter(|v| v.area().is_none_or(|a| areas.get(a)))
+                        .collect();
+                    if shown.is_empty() {
+                        continue;
+                    }
                     ui.add_space(theme::SP_MD);
                     widgets::caption(ui, title);
-                    for &view in views {
+                    for view in shown {
                         let alerts = match view {
                             View::Culture => needs_passage,
                             View::Inventory => low,
@@ -479,6 +502,7 @@ impl Severo {
                     self.state.search.clear();
                 }
             });
+        self.state.sidebar_hidden = !expanded;
     }
 
     /// Passing messages, floating so no screen has to reserve a row for them.
@@ -524,10 +548,14 @@ impl Severo {
     /// What the settings screen asked for, if it was the one shown.
     fn central(&mut self, ui: &mut egui::Ui) -> Option<settings::Request> {
         let p = theme::palette(ui);
+        self.state.track_view();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(p.bg))
             .show(ui, |ui| {
                 let st = &mut self.state;
+                if st.view_epoch > 0 {
+                    ui.set_opacity(motion::fade_in(ui.ctx(), st.view_epoch));
+                }
                 let path = self.session.path().to_path_buf();
                 let lab = &mut self.session.lab;
                 let dirty = &mut self.session.dirty;
@@ -536,6 +564,7 @@ impl Severo {
                     View::Notebook => notebook::show(ui, lab, st, dirty),
                     View::Protocols => protocols::show(ui, lab, st, dirty),
                     View::Plates => plates::show(ui, lab, st, dirty),
+                    View::Blots => blots::show(ui, lab, st, dirty),
                     View::Culture => culture::show(ui, lab, st, dirty),
                     View::Inventory => inventory::show(ui, lab, st, dirty),
                     View::Stocks => stocks::show(ui, lab, st, dirty),
@@ -672,9 +701,7 @@ impl Severo {
 
         self.top_bar(ui);
         self.load_error_banner(ui);
-        if !self.state.sidebar_hidden {
-            self.nav(ui);
-        }
+        self.nav(ui);
         let request = self.central(ui);
         self.resize_edges(ui);
         self.toast(ui.ctx());
@@ -700,13 +727,13 @@ impl Severo {
         }
         self.autosave(ui.ctx());
 
-        if self.state.toast.is_some() {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(500));
-            if let Some((_, until)) = &self.state.toast
-                && Instant::now() >= *until
-            {
+        // One repaint at the deadline, not a poll while it shows.
+        if let Some((_, until)) = &self.state.toast {
+            let now = Instant::now();
+            if now >= *until {
                 self.state.toast = None;
+            } else {
+                ui.ctx().request_repaint_after(*until - now);
             }
         }
 
@@ -796,12 +823,7 @@ fn about_modal(ctx: &egui::Context) -> bool {
 impl Severo {
     /// A window's app that applies its theme on the first frame.
     pub(crate) fn for_test(path: &Path, demo: bool) -> Self {
-        let mut app = Self::open(path.to_path_buf(), None, demo);
-        app.applied_theme = match app.session.lab.settings.theme {
-            ThemeChoice::Light => ThemeChoice::Dark,
-            _ => ThemeChoice::Light,
-        };
-        app
+        Self::open(path.to_path_buf(), None, demo)
     }
 }
 

@@ -2,6 +2,7 @@
 
 mod colours;
 mod editor;
+mod qpcr;
 pub use severo_core::plates::model;
 
 use crate::widgets::Needle;

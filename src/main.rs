@@ -1,4 +1,5 @@
 mod app;
+mod blots;
 mod calculators;
 mod culture;
 mod dashboard;
@@ -15,11 +16,12 @@ mod timers;
 mod ui_state;
 #[cfg(test)]
 mod window_tests;
+mod wizard;
 
 use std::path::PathBuf;
 
 use severo_core::{demo, format, lab, storage};
-use severo_ui::{snapshot, theme, widgets, window};
+use severo_ui::{motion, snapshot, theme, widgets, window};
 
 use lab::ThemeChoice;
 
@@ -52,7 +54,7 @@ fn main() -> eframe::Result {
                      Development flags:\n  \
                      --demo              open the example lab without touching your data\n  \
                      --snapshot PATH     render one frame to PATH and exit\n  \
-                     --view NAME         overview, notebook, protocols, plates, culture, inventory, stocks, timers, calculators, settings\n  \
+                     --view NAME         today, notebook, protocols, plates, blots, culture, inventory, stocks, timers, calculators, settings\n  \
                      --theme NAME        light, dark or system\n  \
                      --size WxH          window size, e.g. 1000x700\n"
                 );

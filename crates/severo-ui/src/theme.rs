@@ -7,7 +7,7 @@ use egui::{
     Visuals, vec2,
 };
 
-use crate::lab::ThemeChoice;
+use crate::lab::{Accent, Settings, ThemeChoice};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -41,8 +41,56 @@ pub struct Palette {
     pub selection: Color32,
 }
 
-fn palette_for(dark: bool) -> Palette {
-    if dark {
+/// The accent for each theme: dark enough on light and light enough on dark to
+/// carry white or near-black text (see the contrast test).
+pub fn accent_color(accent: Accent, dark: bool) -> Color32 {
+    let (light, night) = match accent {
+        Accent::Teal => ((0x0b, 0x6b, 0x62), (0x62, 0xc9, 0xbb)),
+        Accent::Blue => ((0x24, 0x57, 0xb8), (0x7f, 0xb0, 0xf5)),
+        Accent::Violet => ((0x6d, 0x3f, 0xc0), (0xb4, 0x9a, 0xf0)),
+        Accent::Rose => ((0xb0, 0x30, 0x5c), (0xf0, 0x8f, 0xb0)),
+        Accent::Amber => ((0x96, 0x4f, 0x00), (0xf0, 0xa0, 0x60)),
+        Accent::Graphite => ((0x3d, 0x45, 0x40), (0xb9, 0xc0, 0xbb)),
+    };
+    let (r, g, b) = if dark { night } else { light };
+    Color32::from_rgb(r, g, b)
+}
+
+/// `base` with `amount` of `tint` mixed in.
+fn tinted(base: Color32, tint: Color32, amount: f32) -> Color32 {
+    base.lerp_to_gamma(tint, amount)
+}
+
+/// Text on the accent: whichever of white and near-black reads better.
+fn on_accent_for(accent: Color32) -> Color32 {
+    let (white, ink) = (Color32::WHITE, Color32::from_rgb(0x08, 0x14, 0x12));
+    if contrast(white, accent) >= contrast(ink, accent) {
+        white
+    } else {
+        ink
+    }
+}
+
+fn luminance(c: Color32) -> f32 {
+    let lin = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+}
+
+/// WCAG contrast ratio, 1 to 21.
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+fn palette_for(dark: bool, accent: Color32) -> Palette {
+    let mut p = if dark {
         Palette {
             bg: Color32::from_rgb(0x10, 0x13, 0x12),
             panel: Color32::from_rgb(0x15, 0x19, 0x17),
@@ -52,9 +100,9 @@ fn palette_for(dark: bool) -> Palette {
             muted: Color32::from_rgb(0x9a, 0xa2, 0x9c),
             faint: Color32::from_rgb(0x1f, 0x24, 0x22),
             line: Color32::from_rgb(0x2c, 0x33, 0x2f),
-            accent: Color32::from_rgb(0x62, 0xc9, 0xbb),
-            accent_soft: Color32::from_rgb(0x1c, 0x2f, 0x2b),
-            on_accent: Color32::from_rgb(0x08, 0x14, 0x12),
+            accent,
+            accent_soft: Color32::PLACEHOLDER,
+            on_accent: Color32::PLACEHOLDER,
             ok: Color32::from_rgb(0x7d, 0xcf, 0x9a),
             warn: Color32::from_rgb(0xe3, 0xb4, 0x5c),
             bad: Color32::from_rgb(0xef, 0x8b, 0x8b),
@@ -62,7 +110,7 @@ fn palette_for(dark: bool) -> Palette {
             on_bad: Color32::from_rgb(0x1a, 0x0d, 0x0d),
             hover: Color32::from_rgb(0x24, 0x2b, 0x27),
             input_bg: Color32::from_rgb(0x0d, 0x10, 0x0f),
-            selection: Color32::from_rgb(0x27, 0x55, 0x4d),
+            selection: Color32::PLACEHOLDER,
         }
     } else {
         Palette {
@@ -74,9 +122,9 @@ fn palette_for(dark: bool) -> Palette {
             muted: Color32::from_rgb(0x66, 0x6c, 0x67),
             faint: Color32::from_rgb(0xed, 0xee, 0xe9),
             line: Color32::from_rgb(0xdc, 0xde, 0xd7),
-            accent: Color32::from_rgb(0x0b, 0x6b, 0x62),
-            accent_soft: Color32::from_rgb(0xe3, 0xf1, 0xee),
-            on_accent: Color32::from_rgb(0xff, 0xff, 0xff),
+            accent,
+            accent_soft: Color32::PLACEHOLDER,
+            on_accent: Color32::PLACEHOLDER,
             ok: Color32::from_rgb(0x2c, 0x73, 0x4b),
             warn: Color32::from_rgb(0x8a, 0x5c, 0x00),
             bad: Color32::from_rgb(0xa3, 0x32, 0x32),
@@ -84,13 +132,21 @@ fn palette_for(dark: bool) -> Palette {
             on_bad: Color32::from_rgb(0xff, 0xff, 0xff),
             hover: Color32::from_rgb(0xef, 0xf0, 0xeb),
             input_bg: Color32::from_rgb(0xff, 0xff, 0xff),
-            selection: Color32::from_rgb(0xbf, 0xe3, 0xdc),
+            selection: Color32::PLACEHOLDER,
         }
-    }
+    };
+    // The accent's tints follow it, so a new accent needs no new constants.
+    let (soft, sel) = if dark { (0.10, 0.30) } else { (0.11, 0.25) };
+    p.accent_soft = tinted(p.panel, accent, soft);
+    p.selection = tinted(p.surface, accent, sel);
+    p.on_accent = on_accent_for(accent);
+    p
 }
 
+/// The accent travels in `selection.stroke`, which [`style_for`] sets from it.
 pub fn palette(ui: &Ui) -> Palette {
-    palette_for(ui.visuals().dark_mode)
+    let visuals = ui.visuals();
+    palette_for(visuals.dark_mode, visuals.selection.stroke.color)
 }
 
 pub fn tone_fg(p: &Palette, tone: Tone) -> Color32 {
@@ -186,19 +242,25 @@ fn install_fonts(ctx: &Context) {
     ctx.set_fonts(fonts);
 }
 
-pub fn apply(ctx: &Context, choice: ThemeChoice) {
+/// Applies the look the settings ask for: theme, accent, scale, motion.
+pub fn apply(ctx: &Context, settings: &Settings) {
     install_fonts(ctx);
-    ctx.set_theme(match choice {
+    ctx.set_zoom_factor(settings.scale());
+    let (accent, reduce_motion) = (settings.accent, settings.reduce_motion);
+    ctx.set_theme(match settings.theme {
         ThemeChoice::System => egui::ThemePreference::System,
         ThemeChoice::Light => egui::ThemePreference::Light,
         ThemeChoice::Dark => egui::ThemePreference::Dark,
     });
-    ctx.style_mut_of(egui::Theme::Light, |style| style_for(style, false));
-    ctx.style_mut_of(egui::Theme::Dark, |style| style_for(style, true));
+    for (theme, dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
+        ctx.style_mut_of(theme, |style| style_for(style, dark, accent, reduce_motion));
+    }
 }
 
-fn style_for(style: &mut Style, dark: bool) {
-    let p = palette_for(dark);
+/// Every transition in the app takes `style.animation_time`, so zero here is
+/// the whole of "reduce motion".
+fn style_for(style: &mut Style, dark: bool, accent: Accent, reduce_motion: bool) {
+    let p = palette_for(dark, accent_color(accent, dark));
     style.visuals = if dark {
         Visuals::dark()
     } else {
@@ -256,7 +318,7 @@ fn style_for(style: &mut Style, dark: bool) {
     style.spacing.indent = 16.0;
     style.spacing.window_margin = Margin::same(SP_LG as i8);
     style.spacing.combo_width = 160.0;
-    style.animation_time = 0.12;
+    style.animation_time = if reduce_motion { 0.0 } else { 0.12 };
 
     style.text_styles = [
         (TextStyle::Heading, display(T_TITLE)),
@@ -278,4 +340,27 @@ fn style_for(style: &mut Style, dark: bool) {
         ),
     ]
     .into();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_accent_is_legible_on_both_themes() {
+        for dark in [false, true] {
+            for accent in Accent::ALL {
+                let p = palette_for(dark, accent_color(accent, dark));
+                for ground in [p.bg, p.panel, p.surface] {
+                    let ratio = contrast(p.accent, ground);
+                    assert!(ratio >= 3.0, "{accent:?} dark={dark} on ground: {ratio:.2}");
+                }
+                let ratio = contrast(p.on_accent, p.accent);
+                assert!(
+                    ratio >= 4.5,
+                    "{accent:?} dark={dark} text on accent: {ratio:.2}"
+                );
+            }
+        }
+    }
 }

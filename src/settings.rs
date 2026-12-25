@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use egui::RichText;
+use egui::{RichText, Sense, Stroke, vec2};
 
-use crate::lab::{Lab, ThemeChoice};
+use crate::lab::{Accent, Area, Lab, ThemeChoice};
 use crate::storage;
 use crate::theme::{SP_SM, T_LABEL};
 use crate::ui_state::{AppDialog, UiState};
@@ -42,12 +42,39 @@ pub fn show(
             &mut lab.settings.theme,
             &ThemeChoice::ALL.map(|c| (c, c.label())),
         );
+        widgets::caption(ui, "Follow system switches with the desktop.");
+
+        widgets::section(ui, "Accent");
+        *dirty |= accent_picker(ui, &mut lab.settings.accent);
+
+        widgets::section(ui, "Size");
+        *dirty |= widgets::tabs(
+            ui,
+            &mut lab.settings.scale,
+            &SCALES.map(|s| (s, scale_label(s))),
+        );
         widgets::caption(
             ui,
             &format!(
-                "Follow system switches with the desktop. The interface zooms with {} + and −.",
+                "Scales text and controls. {} + and − zoom for now without changing it.",
                 crate::ui_state::MOD
             ),
+        );
+        *dirty |= ui
+            .checkbox(&mut lab.settings.reduce_motion, "Reduce motion")
+            .changed();
+
+        widgets::section(ui, "Areas");
+        ui.horizontal_wrapped(|ui| {
+            for area in Area::ALL {
+                *dirty |= ui
+                    .checkbox(lab.settings.areas.get_mut(area), area.label())
+                    .changed();
+            }
+        });
+        widgets::caption(
+            ui,
+            "Hides the matching screens from the sidebar. Their data and shortcuts stay.",
         );
 
         widgets::section(ui, "Data");
@@ -119,4 +146,64 @@ pub fn show(
     });
 
     request
+}
+
+/// The sizes offered; they sit inside [`SCALE_RANGE`].
+const SCALES: [f32; 5] = [0.9, 1.0, 1.1, 1.25, 1.5];
+
+fn scale_label(scale: f32) -> &'static str {
+    match scale {
+        s if s < 0.95 => "90%",
+        s if s < 1.05 => "100%",
+        s if s < 1.15 => "110%",
+        s if s < 1.3 => "125%",
+        _ => "150%",
+    }
+}
+
+/// A row of colour dots; the chosen one wears a ring.
+fn accent_picker(ui: &mut egui::Ui, current: &mut Accent) -> bool {
+    let p = crate::theme::palette(ui);
+    let dark = ui.visuals().dark_mode;
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        for accent in Accent::ALL {
+            let (rect, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
+            let response = ui
+                .interact(
+                    rect,
+                    ui.scope_id().with(("accent", accent.label())),
+                    Sense::click(),
+                )
+                .on_hover_text(accent.label())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::Role::Button,
+                    true,
+                    *current == accent,
+                    accent.label(),
+                )
+            });
+            let chosen = crate::motion::strength(ui.ctx(), response.id, *current == accent);
+            let painter = ui.painter();
+            painter.circle_filled(
+                rect.center(),
+                8.0 + 1.5 * response.hovered() as u8 as f32,
+                crate::theme::accent_color(accent, dark),
+            );
+            if chosen > 0.0 {
+                painter.circle_stroke(
+                    rect.center(),
+                    11.5,
+                    Stroke::new(1.5, p.text.gamma_multiply(chosen)),
+                );
+            }
+            if response.clicked() && *current != accent {
+                *current = accent;
+                changed = true;
+            }
+        }
+    });
+    changed
 }

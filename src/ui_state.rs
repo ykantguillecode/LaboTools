@@ -6,8 +6,8 @@ use std::time::Instant;
 use egui::{Key, KeyboardShortcut, Modifiers};
 
 use crate::calculators::CalcState;
-use crate::lab::Id;
-use crate::{culture, inventory, notebook, plates, protocols, stocks, timers};
+use crate::lab::{Area, Id};
+use crate::{blots, culture, inventory, notebook, plates, protocols, stocks, timers};
 
 /// The name of egui's `COMMAND` modifier on this platform.
 pub const MOD: &str = if cfg!(target_os = "macos") {
@@ -59,6 +59,7 @@ pub enum View {
     Notebook,
     Protocols,
     Plates,
+    Blots,
     Culture,
     Stocks,
     Inventory,
@@ -77,6 +78,7 @@ impl View {
                 Self::Notebook,
                 Self::Protocols,
                 Self::Plates,
+                Self::Blots,
             ],
         ),
         (
@@ -94,7 +96,8 @@ impl View {
             .chain([Self::Settings])
     }
 
-    pub fn shortcut(self) -> Shortcut {
+    /// Ctrl+1…9 are taken; screens past them go without a shortcut.
+    pub fn shortcut(self) -> Option<Shortcut> {
         let (key, text) = match self {
             Self::Overview => (Key::Num1, "1"),
             Self::Notebook => (Key::Num2, "2"),
@@ -105,17 +108,19 @@ impl View {
             Self::Inventory => (Key::Num7, "7"),
             Self::Timers => (Key::Num8, "8"),
             Self::Calculators => (Key::Num9, "9"),
-            Self::Settings => return Shortcut::PREFERENCES,
+            Self::Settings => return Some(Shortcut::PREFERENCES),
+            Self::Blots => return None,
         };
-        Shortcut { key, text }
+        Some(Shortcut { key, text })
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Overview => "Overview",
+            Self::Overview => "Today",
             Self::Notebook => "Notebook",
             Self::Protocols => "Protocols",
             Self::Plates => "Plates",
+            Self::Blots => "Western blot",
             Self::Culture => "Cell culture",
             Self::Inventory => "Inventory",
             Self::Stocks => "Strains & stocks",
@@ -125,12 +130,23 @@ impl View {
         }
     }
 
+    /// The line of work that can hide this screen from the sidebar, if any.
+    pub fn area(self) -> Option<Area> {
+        match self {
+            Self::Culture => Some(Area::Cells),
+            Self::Plates | Self::Stocks => Some(Area::Molecular),
+            Self::Blots => Some(Area::Proteins),
+            _ => None,
+        }
+    }
+
     pub fn from_key(key: &str) -> Option<Self> {
         Self::all().find(|view| {
             view.label().eq_ignore_ascii_case(key)
                 || matches!(
                     (key, view),
-                    ("dashboard", Self::Overview)
+                    ("dashboard" | "overview", Self::Overview)
+                        | ("blots" | "wb", Self::Blots)
                         | ("notes", Self::Notebook)
                         | ("culture", Self::Culture)
                         | ("stocks", Self::Stocks)
@@ -152,6 +168,9 @@ pub enum AppDialog {
 #[derive(Default)]
 pub struct UiState {
     pub view: View,
+    /// Counts view changes, so each arrival fades in once.
+    pub view_epoch: u32,
+    last_view: Option<View>,
     pub search: String,
     pub focus_title: Option<Id>,
     pub toast: Option<(String, Instant)>,
@@ -161,6 +180,7 @@ pub struct UiState {
     pub protocols: protocols::State,
     pub culture: culture::State,
     pub plates: plates::State,
+    pub blots: blots::State,
     pub stocks: stocks::State,
     pub inventory: inventory::State,
     pub timers: timers::State,
@@ -168,6 +188,15 @@ pub struct UiState {
 }
 
 impl UiState {
+    /// Call once a frame: notes that the view changed since the last one.
+    pub fn track_view(&mut self) {
+        // The first view is not an arrival, so it does not fade.
+        if self.last_view.is_some_and(|last| last != self.view) {
+            self.view_epoch = self.view_epoch.wrapping_add(1);
+        }
+        self.last_view = Some(self.view);
+    }
+
     pub fn notify(&mut self, text: impl Into<String>) {
         self.toast = Some((
             text.into(),
@@ -196,6 +225,7 @@ impl UiState {
             || self.protocols.modal_open()
             || self.culture.modal_open()
             || self.plates.modal_open()
+            || self.blots.modal_open()
             || self.stocks.modal_open()
             || self.inventory.modal_open()
             || self.timers.modal_open()
@@ -206,6 +236,7 @@ impl UiState {
         self.protocols.clear_selection();
         self.culture.clear_selection();
         self.plates.clear_selection();
+        self.blots.clear_selection();
         self.stocks.clear_selection();
         self.inventory.clear_selection();
         self.timers.clear_selection();

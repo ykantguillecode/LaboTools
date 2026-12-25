@@ -41,10 +41,133 @@ impl ThemeChoice {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+/// The interface accent. The colours live in the UI crate, which checks that
+/// each one reads well on both themes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Accent {
+    #[default]
+    Teal,
+    Blue,
+    Violet,
+    Rose,
+    Amber,
+    Graphite,
+}
+
+impl Accent {
+    pub const ALL: [Self; 6] = [
+        Self::Teal,
+        Self::Blue,
+        Self::Violet,
+        Self::Rose,
+        Self::Amber,
+        Self::Graphite,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Teal => "Teal",
+            Self::Blue => "Blue",
+            Self::Violet => "Violet",
+            Self::Rose => "Rose",
+            Self::Amber => "Amber",
+            Self::Graphite => "Graphite",
+        }
+    }
+}
+
+/// A line of work. Turning one off only hides its sidebar entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    Cells,
+    Molecular,
+    Proteins,
+}
+
+impl Area {
+    pub const ALL: [Self; 3] = [Self::Cells, Self::Molecular, Self::Proteins];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cells => "Cells",
+            Self::Molecular => "Molecular",
+            Self::Proteins => "Proteins",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Areas {
+    pub cells: bool,
+    pub molecular: bool,
+    pub proteins: bool,
+}
+
+impl Default for Areas {
+    fn default() -> Self {
+        Self {
+            cells: true,
+            molecular: true,
+            proteins: true,
+        }
+    }
+}
+
+impl Areas {
+    pub fn get(&self, area: Area) -> bool {
+        match area {
+            Area::Cells => self.cells,
+            Area::Molecular => self.molecular,
+            Area::Proteins => self.proteins,
+        }
+    }
+
+    pub fn get_mut(&mut self, area: Area) -> &mut bool {
+        match area {
+            Area::Cells => &mut self.cells,
+            Area::Molecular => &mut self.molecular,
+            Area::Proteins => &mut self.proteins,
+        }
+    }
+}
+
+/// Interface scale limits; a hand-edited file cannot leave them.
+pub const SCALE_RANGE: (f32, f32) = (0.8, 1.5);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub theme: ThemeChoice,
+    pub accent: Accent,
+    /// Interface scale; read it through [`Settings::scale`].
+    pub scale: f32,
+    pub areas: Areas,
+    /// No transitions at all.
+    pub reduce_motion: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: ThemeChoice::default(),
+            accent: Accent::default(),
+            scale: 1.0,
+            areas: Areas::default(),
+            reduce_motion: false,
+        }
+    }
+}
+
+impl Settings {
+    pub fn scale(&self) -> f32 {
+        if self.scale.is_finite() {
+            self.scale.clamp(SCALE_RANGE.0, SCALE_RANGE.1)
+        } else {
+            1.0
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -173,7 +296,21 @@ impl Lab {
 
 #[cfg(test)]
 mod tests {
-    use crate::lab::Lab;
+    use crate::lab::{Lab, Settings};
+
+    #[test]
+    fn old_settings_load_with_defaults_and_scale_stays_in_range() {
+        let s: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert_eq!(
+            (s.scale(), s.areas.proteins, s.reduce_motion),
+            (1.0, true, false)
+        );
+        let wild = Settings {
+            scale: 40.0,
+            ..Settings::default()
+        };
+        assert_eq!(wild.scale(), 1.5);
+    }
 
     #[test]
     fn deleting_records_unlinks_but_keeps_plates_and_batches() {

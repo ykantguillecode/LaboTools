@@ -155,7 +155,7 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             });
             widgets::caption(
                 ui,
-                "No sound: the timer shows in the sidebar count and Overview.",
+                "No sound: the timer shows in the sidebar count and Today.",
             );
             ui.add_space(SP_MD);
         }

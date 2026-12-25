@@ -8,6 +8,7 @@ use egui::{
 
 use crate::format::today;
 use crate::lab::Id;
+use crate::motion;
 use crate::theme::{
     COMPACT_BELOW, FORM_WIDTH, NARROW, NUMBER_WIDTH, RADIUS, SP_LG, SP_MD, SP_SM, SP_XL, SP_XS,
     T_BODY, T_LABEL, T_SECTION, T_TITLE, Tone, display, palette, tone_fg,
@@ -553,25 +554,33 @@ pub fn list_item(
     response
 }
 
-/// The fill, selection bar and focus ring of a list or navigation row.
+/// The fill, selection bar and focus ring of a list or navigation row. Hover and
+/// selection fade in and out; returns how selected the row looks, 0 to 1.
 fn row_background(
     ui: &Ui,
     rect: egui::Rect,
     response: &egui::Response,
     selected: bool,
     inset: f32,
-) {
+) -> f32 {
     let p = palette(ui);
     let painter = ui.painter();
-    if selected {
-        painter.rect_filled(rect, RADIUS, p.accent_soft);
+    let hover = motion::strength(
+        ui.ctx(),
+        response.id.with("hover"),
+        response.hovered() && !selected,
+    );
+    let sel = motion::strength(ui.ctx(), response.id.with("selected"), selected);
+    if hover > 0.0 {
+        painter.rect_filled(rect, RADIUS, p.hover.gamma_multiply(hover));
+    }
+    if sel > 0.0 {
+        painter.rect_filled(rect, RADIUS, p.accent_soft.gamma_multiply(sel));
         let bar = egui::Rect::from_min_size(
             rect.left_top() + vec2(0.0, inset),
             vec2(2.0, rect.height() - 2.0 * inset),
         );
-        painter.rect_filled(bar, CornerRadius::same(1), p.accent);
-    } else if response.hovered() {
-        painter.rect_filled(rect, RADIUS, p.hover);
+        painter.rect_filled(bar, CornerRadius::same(1), p.accent.gamma_multiply(sel));
     }
     if response.has_focus() {
         painter.rect_stroke(
@@ -581,6 +590,7 @@ fn row_background(
             egui::StrokeKind::Inside,
         );
     }
+    sel
 }
 
 pub fn elide(ui: &Ui, text: &str, font: &FontId, max_width: f32) -> String {
@@ -624,9 +634,9 @@ pub fn nav_item(ui: &mut Ui, label: &str, alerts: usize, selected: bool) -> egui
         .interact(rect, ui.scope_id().with(("nav", label)), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
 
-    row_background(ui, rect, &response, selected, 7.0);
+    let sel = row_background(ui, rect, &response, selected, 7.0);
 
-    let color = if selected { p.text } else { p.muted };
+    let color = p.muted.lerp_to_gamma(p.text, sel);
     ui.painter().text(
         rect.left_center() + vec2(12.0, 0.0),
         Align2::LEFT_CENTER,
@@ -645,6 +655,25 @@ pub fn nav_item(ui: &mut Ui, label: &str, alerts: usize, selected: bool) -> egui
     }
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
     response
+}
+
+/// A thin bar that fills to `fraction` (0 to 1), easing when it changes.
+/// `salt` tells apart bars that share a screen.
+pub fn progress(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, fraction: f32) {
+    let p = palette(ui);
+    let height = 6.0;
+    let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let id = ui.scope_id().with(("progress", salt));
+    let shown = motion::value(ui.ctx(), id, fraction.clamp(0.0, 1.0));
+    if ui.is_rect_visible(track) {
+        let radius = CornerRadius::same(3);
+        ui.painter().rect_filled(track, radius, p.accent_soft);
+        if shown > 0.0 {
+            let width = (track.width() * shown).max(height);
+            let bar = egui::Rect::from_min_size(track.min, vec2(width, height));
+            ui.painter().rect_filled(bar, radius, p.accent);
+        }
+    }
 }
 
 /// A segmented control: the current choice is tinted, the rest are bare text.

@@ -163,7 +163,13 @@ mod testing {
                     if themed {
                         show(ui, state);
                     } else {
-                        theme::apply(ui.ctx(), crate::lab::ThemeChoice::Light);
+                        theme::apply(
+                            ui.ctx(),
+                            &crate::lab::Settings {
+                                theme: crate::lab::ThemeChoice::Light,
+                                ..Default::default()
+                            },
+                        );
                         themed = true;
                     }
                 },
