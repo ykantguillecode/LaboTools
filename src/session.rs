@@ -32,6 +32,10 @@ pub enum SaveStatus<'a> {
 pub struct Session {
     pub lab: Lab,
     pub dirty: bool,
+    /// No data file existed, nothing came over from LabTools and it is not the
+    /// example: the setup assistant is due. Not persisted; once the file is
+    /// written the next start finds data.
+    pub first_run: bool,
     path: PathBuf,
     access: Access,
     last_saved: Option<DateTime<Local>>,
@@ -52,6 +56,7 @@ impl Session {
             Some(Err(err)) => (None, Some(err)),
             None => (None, None),
         };
+        let mut first_run = false;
         let (lab, load_error) = if demo {
             (demo::lab(), None)
         } else {
@@ -61,7 +66,10 @@ impl Session {
                 _ => Ok(()),
             };
             match migrated.and_then(|()| storage::load(&path)) {
-                Ok(lab) => (lab.unwrap_or_default(), None),
+                Ok(lab) => {
+                    first_run = lab.is_none() && locked.is_none();
+                    (lab.unwrap_or_default(), None)
+                }
                 Err(err) => (Lab::default(), Some(err)),
             }
         };
@@ -73,6 +81,7 @@ impl Session {
         Self {
             lab,
             dirty: false,
+            first_run,
             path,
             access,
             last_saved: None,
@@ -189,15 +198,31 @@ impl Session {
         }
     }
 
-    pub fn load_example(&mut self) -> Result<&'static str, String> {
-        self.back_up_before_replacing()?;
+    /// The example's content under this lab's name and look.
+    fn example_lab(&self) -> Lab {
         let mut lab = demo::lab();
-        lab.settings.theme = self.lab.settings.theme;
+        lab.settings = self.lab.settings.clone();
         if !self.lab.name.trim().is_empty() {
             lab.name = self.lab.name.clone();
         }
-        self.replace(lab);
+        lab
+    }
+
+    pub fn load_example(&mut self) -> Result<&'static str, String> {
+        self.back_up_before_replacing()?;
+        self.replace(self.example_lab());
         Ok("Example lab loaded")
+    }
+
+    /// Ends the setup assistant and writes the lab, so it is not asked again.
+    /// There is nothing to back up: the lab is new.
+    pub fn finish_setup(&mut self, example: bool) {
+        if example {
+            self.replace(self.example_lab());
+        }
+        self.first_run = false;
+        self.dirty = true;
+        self.persist();
     }
 
     pub fn clear(&mut self) -> Result<&'static str, String> {
