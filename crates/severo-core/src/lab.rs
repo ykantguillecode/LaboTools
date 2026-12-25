@@ -140,12 +140,25 @@ pub const SCALE_RANGE: (f32, f32) = (0.8, 1.5);
 #[serde(default)]
 pub struct Settings {
     pub theme: ThemeChoice,
+    // Defaults are not written, so a file nobody customized stays as it was.
+    #[serde(skip_serializing_if = "is_default")]
     pub accent: Accent,
     /// Interface scale; read it through [`Settings::scale`].
+    #[serde(skip_serializing_if = "is_one")]
     pub scale: f32,
+    #[serde(skip_serializing_if = "is_default")]
     pub areas: Areas,
     /// No transitions at all.
+    #[serde(skip_serializing_if = "is_default")]
     pub reduce_motion: bool,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+fn is_one(scale: &f32) -> bool {
+    *scale == 1.0
 }
 
 impl Default for Settings {

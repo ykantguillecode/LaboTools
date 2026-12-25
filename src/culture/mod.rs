@@ -354,7 +354,8 @@ mod window_tests {
             1,
             "invalid date"
         );
-        click(&mut h, "Today", 1);
+        // Index 0 is the sidebar entry, then the batch's own button.
+        click(&mut h, "Today", 2);
         click(&mut h, "Record thaw", 0);
         assert_eq!(h.state().session.lab.freezes[0].remaining(), 0);
         click(&mut h, "Remove thaw", 0);
